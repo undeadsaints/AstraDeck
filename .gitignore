@@ -1,0 +1,30 @@
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/.externalNativeBuild/
+android/.cxx/
+android/app/.externalNativeBuild/
+android/app/.cxx/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/keystore/
+*.jks
+*.keystore
+
+# Desktop
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+
+# Release binaries stay out of git; attach them to GitHub Releases.
+release/*.apk
