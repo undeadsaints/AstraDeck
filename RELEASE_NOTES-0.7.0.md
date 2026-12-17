@@ -59,7 +59,7 @@ AYN Odin 2 Portal (QCS8550 / Adreno 740, Android 13 / API 33, 1920×1080).
 Full and Libre build; boot, console carousel, App Drawer, Quick Access remap,
 BlastEm Genesis playback, PCSX-ReARMed DualShock playback, Library separation,
 and reinstall persistence were exercised. Details:
-[docs/verification/2026-12-15-device.md](docs/verification/2026-12-15-device.md).
+[docs/verification/2026-12-15-device.md](https://github.com/undeadsaints/AstraDeck/blob/v0.7.0/docs/verification/2026-12-15-device.md).
 
 ## Known limitations
 
@@ -79,8 +79,8 @@ and reinstall persistence were exercised. Details:
 
 AstraDeck is **GPL-3.0-only**. The complete source for this release is in this
 repository tag. Bundled libretro cores and downloadable core packs keep their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
-[docs/libretro-cores.md](docs/libretro-cores.md).
+own licenses; see [THIRD_PARTY_NOTICES.md](https://github.com/undeadsaints/AstraDeck/blob/v0.7.0/THIRD_PARTY_NOTICES.md) and
+[docs/libretro-cores.md](https://github.com/undeadsaints/AstraDeck/blob/v0.7.0/docs/libretro-cores.md).
 
 Platform names and logos remain trademarks of their owners and are used only to
 identify the system a ROM belongs to.
