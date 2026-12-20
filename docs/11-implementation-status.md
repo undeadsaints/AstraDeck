@@ -1,6 +1,6 @@
 # 11 - Implementation Status
 
-This document records what the **0.8.0** build actually does, where each download
+This document records what the **0.8.1** build actually does, where each download
 comes from, and which parts are still design-only. It is intentionally stricter
 than the roadmap documents: if a subsystem is not wired, it is listed as a
 boundary rather than a feature.
@@ -19,13 +19,13 @@ Two flavors share `com.astradeck`:
 | Field | Full | Libre |
 |---|---|---|
 | Package | `com.astradeck` | `com.astradeck` |
-| Version | `0.8.0` (`versionCode 11`) | `0.8.0` (`versionCode 11`) |
+| Version | `0.8.1` (`versionCode 12`) | `0.8.1` (`versionCode 12`) |
 | Min / target SDK | 31 / 36 | 31 / 36 |
 | APK | `app/build/outputs/apk/full/release/app-full-release.apk` | `app/build/outputs/apk/libre/release/app-libre-release.apk` |
-| APK size | 42,877,211 bytes (40.89 MiB) | 26,621,266 bytes (25.39 MiB) |
+| APK size | 42,881,935 bytes (40.89 MiB) | 26,625,990 bytes (25.39 MiB) |
 | Signing | v3, release key (non-debuggable) | v3, release key (non-debuggable) |
 | Certificate SHA-256 | `e02868e87d5834fc9d6bac16ec8572aaa2b1bdf5c27126677b77d2ef60aa652a` | same |
-| APK SHA-256 | `0450fe9296e0d14d026d3f2f22a6e375230e7cce5d573cdc066667788321d5de` | `2e722d0a8e2412010997f8556dc00dddc227899ea145b8ecb8165b4b4a8a3ec0` |
+| APK SHA-256 | `822091383323c43ae9f105358b415161b84f8594c8f1118e7402e5c89b4b0fc7` | `8f78aaf7fa04afc47fae7fa2667e4c30b5f82fafdd7a285d52718215ea111071` |
 
 Build commands that pass in this workspace:
 
@@ -35,8 +35,22 @@ cd AstraDeck/android
 .\gradlew.bat :app:assembleFullRelease :app:assembleLibreRelease
 ```
 
-The signed 0.8.0 Full release (`versionCode 11`, non-debuggable) installed over
-the prior signed release on an **AYN Odin 2 Portal** on 2026-12-20 with app
+The signed **0.8.1 Full** release (`versionCode 12`, non-debuggable) installed
+over the signed 0.8.0 Full release on an **AYN Odin 2 Portal** on 2026-12-20
+with app data, the library (1,164 titles), and save states preserved. It adds
+`DpadHatBridge`, which turns the hat-axis-only D-pad of an Xbox Wireless
+Controller into synthetic `KEYCODE_DPAD_*` events for the Controller Lab,
+shell/Quick Access navigation, remap capture, and pause-menu focus. The
+physical-controller pass reported all four D-pad directions responding and
+displayed in the Lab, physical A/B responding, Quick Access and pause-menu
+navigation working, and movement working in Casino Kid II, Gunstar Heroes,
+Vagrant Story, and Paper Mario; no app `FATAL EXCEPTION` or `ANR in
+com.astradeck` was recorded. Only Full 0.8.1 was installed; Libre 0.8.1 was
+built and hash-recorded. The 0.8.1 record is appended to
+[`docs/verification/2026-12-20-device.md`](verification/2026-12-20-device.md).
+
+The previous signed 0.8.0 Full release (`versionCode 11`, non-debuggable)
+installed over the prior signed release on an **AYN Odin 2 Portal** on 2026-12-20 with app
 data, the library (1,164 titles), and save states preserved. Cold start rendered
 the new programmatic star-A mark and 14-second observatory boot sequence, and a
 key press skipped it to Home. Library showed the Smart Collections row; Game
@@ -113,7 +127,30 @@ injected key events; the physical controller's sticks and buttons were not
 exercised. The full log for this pass is
 [`docs/verification/2026-12-15-device.md`](verification/2026-12-15-device.md).
 
-### 1.1 Hardware verification record (0.8.0)
+### 1.1 Hardware verification record (0.8.1)
+
+| Item | Result |
+|---|---|
+| Device | AYN Odin 2 Portal, serial `f5f8c3e1`, QCS8550, Adreno 740, Android 13 / API 33, arm64-v8a |
+| Install | `adb install -r` over signed 0.8.0 Full; `versionCode 12` / `0.8.1`; app data, the 1,164-title library, and the Casino Kid II save state preserved (Game Detail showed **Resume · just now**); final state Full |
+| Build | Both flavors rebuilt 2026-12-20; Full 42,881,935 bytes / `822091383323c43ae9f105358b415161b84f8594c8f1118e7402e5c89b4b0fc7`, Libre 26,625,990 bytes / `8f78aaf7fa04afc47fae7fa2667e4c30b5f82fafdd7a285d52718215ea111071`; v3-signed with certificate SHA-256 `e02868e87d5834fc9d6bac16ec8572aaa2b1bdf5c27126677b77d2ef60aa652a` |
+| Controller | Physical **Xbox Wireless Controller** (`/dev/input/event7`, vendor `0x2020`, product `0x0112`); kernel `getevent` capture showed D-pad presses only as `ABS_HAT0X/Y` values (`-1`/`0`/`1`) and A/B as key events |
+| D-pad fix | `DpadHatBridge` maps `AXIS_HAT_X/Y` (0.5 threshold) to synthetic `KEYCODE_DPAD_UP/DOWN/LEFT/RIGHT` events in `MainActivity` (Lab readout, shell/Quick Access, remap capture) and `EmbeddedPlayerActivity` while an overlay is visible (pause-menu focus, mapping capture); in-game hat-to-left-stick behavior is unchanged, and pads emitting real D-pad keys pass through untouched |
+| Controller Lab | Physical D-pad Up, Down, Left, and Right all responded and displayed in the Lab readout; physical A and B responded |
+| Pause menu | In Casino Kid II, D-pad Up/Down/Left/Right each pressed twice and focus responded every time; physical A and B responded |
+| Shell and Quick Access | Physical D-pad navigation and Quick Access confirmed working |
+| Gameplay | Physical D-pad movement confirmed working in all tested games: Casino Kid II (Mesen), Gunstar Heroes (BlastEm), Vagrant Story (PCSX-ReARMed), Paper Mario (Mupen64Plus-Next GLES3) |
+| Stick calibration | Not added: no drift or range problem was reported; compact per-device calibration remains a follow-up only if a pad shows drift |
+| Stability | No app `FATAL EXCEPTION` or `ANR in com.astradeck` in the last 1,500 logcat lines; top activity `com.astradeck/.MainActivity` |
+
+Not verified in the 0.8.1 pass: other controller models and D-pad encodings,
+Libre 0.8.1 installation and core-pack downloads (built and hash-recorded only),
+dual-screen companion UI or hardware (design only), live RetroAchievements
+account matching, box art matching, emulator APK install, driver/runtime
+downloads, network profile import and probes, generic `ACTION_VIEW` ROM
+hand-off, and bridge install/push/uninstall.
+
+### 1.2 Hardware verification record (0.8.0)
 
 | Item | Result |
 |---|---|
@@ -139,7 +176,7 @@ probes, generic `ACTION_VIEW` ROM hand-off (PPSSPP, Dolphin, Azahar), and bridge
 install/push/uninstall. Details:
 [`docs/verification/2026-12-20-device.md`](verification/2026-12-20-device.md).
 
-### 1.2 0.7.0 baseline record
+### 1.3 0.7.0 baseline record
 
 | Item | Result |
 |---|---|
@@ -375,6 +412,21 @@ axes separately. Before `retro_load_game`, BlastEm receives
 stay on the shoulders. The native host also accepts a joypad bitmask and
 subclassed controller devices.
 
+Hat-axis D-pad bridge: some pads, including the Xbox Wireless Controller, emit
+no `BTN_DPAD_*`/`KEYCODE_DPAD_*` key events at all; their D-pad is only
+`AXIS_HAT_X`/`AXIS_HAT_Y` values on generic motion events. `DpadHatBridge`
+converts those changes (0.5 threshold) into synthetic
+`KEYCODE_DPAD_UP/DOWN/LEFT/RIGHT` key events: `ACTION_DOWN` on entering a
+direction, `ACTION_UP` on leaving, diagonals supported, original event time and
+device id carried, `SOURCE_DPAD`. `MainActivity.dispatchGenericMotionEvent`
+feeds the bridge so Controller Lab held/last-key readouts, shell focus
+navigation, Quick Access, and remap capture receive the D-pad;
+`EmbeddedPlayerActivity.dispatchGenericMotionEvent` bridges hat motion only
+while its pause/overlay screen is visible, keeping the in-game
+hat-merged-into-left-stick path unchanged. Bridge state resets on activity
+pause, pause-menu open, overlay close, and session exit. Pads that emit real
+D-pad key events never change a hat axis and pass through untouched.
+
 Save states live in app-private storage only. `SaveStateStore` writes each slot
 to `files/savestates/<sha256(gameId)>.slot<N>.state` and keeps metadata (`core`,
 `title`, `savedAt`) in `astradeck_savestates`. **Slot 0** is the automatic
@@ -397,7 +449,10 @@ with no simulated FPS or battery figures. It keeps per-core remapping on focused
 **Stick deadzone** (`stick_deadzone` in `astradeck_controls`, default `0.45`,
 steps `0.25/0.35/0.45/0.55/0.65`) that controls how far the left stick travels
 before it counts as a D-pad direction in Astra's embedded player; the right
-stick stays analog. **Clear live readout** resets the readout without changing
+stick stays analog. Hat-only D-pad motion (for example the Xbox Wireless
+Controller) is bridged into D-pad key events by `DpadHatBridge`, so it appears
+in the held/last-key readout and drives shell and overlay navigation.
+**Clear live readout** resets the readout without changing
 bindings, and **Reset defaults** restores only the active core's profile.
 
 ### 2.5 Turnip driver staging
@@ -508,7 +563,7 @@ and Game Detail; other tabs keep the pure theme backdrop. It never fetches art:
 only covers already in app-private `files/boxart` are reused, and games without
 one simply keep the theme backdrop.
 
-**Dual-screen support** is documented, not implemented in 0.8.0:
+**Dual-screen support** is documented, not implemented in 0.8.1:
 [`docs/12-dual-screen.md`](12-dual-screen.md) and
 [ADR-0007](adr/0007-dual-screen.md) define the `DisplayManager` +
 `Display.FLAG_PRESENTATION`, lifecycle-aware Compose `Presentation` companion
@@ -753,10 +808,12 @@ Repeated with an AYN Odin 2 Portal attached:
    including pause, mapping, and exit where exercised. Game Boy/GBC, GBA, and PSP
    embedded play were not exercised, and the generic
    PPSSPP/Dolphin/Azahar `ACTION_VIEW` path was not hardware-verified in this
-   pass. The embedded input checks used injected key events, so the physical
-   controller's sticks, triggers, and buttons still need a hands-on pass; adb
-   cannot inject joystick axis motion, so Controller Lab axis bars are verified
-   by code path only.
+   pass. The physical Xbox Wireless Controller pass on 0.8.1 covered the D-pad
+   (through the hat-axis bridge), face buttons, Quick Access navigation,
+   pause-menu navigation, and gameplay movement in those four embedded games;
+   only that pad model and this Odin 2 Portal were tested. Per-device stick
+   calibration is not implemented because no drift or range problem was
+   reported; it remains a follow-up only for pads that show one.
 10. **Playtime is Astra-observed only.** Embedded sessions measure wall time; an
     external emulator hand-off is bounded by the time the frontend is away. Time
     spent inside another app after Astra returns, or play launched outside Astra,

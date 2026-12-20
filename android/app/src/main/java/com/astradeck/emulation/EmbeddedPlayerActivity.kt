@@ -90,6 +90,7 @@ class EmbeddedPlayerActivity : Activity() {
     private var captureAction: Int? = null
     private var captureValue: TextView? = null
     private var swallowKeyUp = -1
+    private val hatDpad = DpadHatBridge()
 
     private var mapping: MutableMap<Int, Int> = mutableMapOf()
     private var activeSlot: Int = SaveStateStore.AUTO_SLOT
@@ -218,6 +219,7 @@ class EmbeddedPlayerActivity : Activity() {
         stopLoop()
         session?.pauseAudio()
         session?.save()
+        hatDpad.reset()
         if (!skipPauseStateSave && !fatalError && session?.error == null) {
             session?.saveState(SaveStateStore.AUTO_SLOT)
         }
@@ -329,12 +331,22 @@ class EmbeddedPlayerActivity : Activity() {
         return true
     }
 
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (overlayMode != OverlayMode.HIDDEN) return true
+    /**
+     * While a game is running, hat axes are merged into the left stick, the
+     * same way Android pads without native D-pad keys report them. While an
+     * overlay is visible the render surface is paused, so the same hat motion
+     * is bridged into D-pad key events: overlay focus, remap capture and the
+     * pause menu then behave exactly as they do with a key-reporting D-pad.
+     */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (overlayMode != OverlayMode.HIDDEN) {
+            hatDpad.onMotionEvent(event) { key -> dispatchKeyEvent(key) }
+            return true
+        }
         val joystick = event.source and InputDevice.SOURCE_JOYSTICK ==
             InputDevice.SOURCE_JOYSTICK
-        if (!joystick) return super.onGenericMotionEvent(event)
-        val active = session ?: return super.onGenericMotionEvent(event)
+        if (!joystick) return super.dispatchGenericMotionEvent(event)
+        val active = session ?: return super.dispatchGenericMotionEvent(event)
         val stickX = event.getAxisValue(MotionEvent.AXIS_X)
         val stickY = event.getAxisValue(MotionEvent.AXIS_Y)
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
@@ -352,6 +364,7 @@ class EmbeddedPlayerActivity : Activity() {
     private fun openPauseMenu() {
         val active = session ?: return
         if (active.error != null || fatalError) return
+        hatDpad.reset()
         active.releaseAll()
         loop?.setPaused(true)
         active.pauseAudio()
@@ -359,6 +372,7 @@ class EmbeddedPlayerActivity : Activity() {
     }
 
     private fun exitSession() {
+        hatDpad.reset()
         overlayMode = OverlayMode.HIDDEN
         overlay?.apply {
             visibility = View.GONE
@@ -828,6 +842,7 @@ class EmbeddedPlayerActivity : Activity() {
     }
 
     private fun closeOverlay() {
+        hatDpad.reset()
         overlayMode = OverlayMode.HIDDEN
         captureAction = null
         captureValue = null

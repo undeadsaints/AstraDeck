@@ -2,7 +2,7 @@
 
 A controller-first Android gaming frontend with a SteamOS-inspired interface, an embedded libretro player, and an owned Wine/Proton runtime roadmap.
 
-> Status: **0.8.0 — Instant Resume and Save State Timeline, Controller Lab, Ambient Artwork, Smart Collections, programmatic star-A mark and 14-second boot sequence.**
+> Status: **0.8.1 — physical-controller pass and Xbox-style hat-axis D-pad fix on top of 0.8.0 (Instant Resume and Save State Timeline, Controller Lab, Ambient Artwork, Smart Collections, programmatic star-A mark and 14-second boot sequence).**
 > The Android app scans launchable packages and user-granted ROM folders, keeps
 > Android apps in a dedicated App Drawer, and forms the game library from ROMs,
 > emulators, and future Windows entries. It downloads and verifies emulator
@@ -39,7 +39,7 @@ A controller-first Android gaming frontend with a SteamOS-inspired interface, an
 
 Signed Full and Libre APKs are attached to
 [GitHub Releases](https://github.com/undeadsaints/AstraDeck/releases). See
-[RELEASE_NOTES-0.8.0.md](RELEASE_NOTES-0.8.0.md) for highlights, checksums, and
+[RELEASE_NOTES-0.8.1.md](RELEASE_NOTES-0.8.1.md) for highlights, checksums, and
 known limitations.
 
 On 2026-12-05 the signed 0.3.2 APK updated an installed 0.3.1 copy on an AYN Odin
@@ -116,6 +116,20 @@ used injected key events and touch taps, so the physical controller still needs
 a hands-on pass. Details:
 [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md).
 
+On 2026-12-20 the signed 0.8.1 Full release (`versionCode 12`, non-debuggable)
+installed over 0.8.0 with app data, the 1,164-title library, and save states
+preserved, and completed the physical-controller pass. Kernel capture showed the
+Xbox Wireless Controller sends its D-pad only as hat axes (`ABS_HAT0X/Y`), never
+`KEYCODE_DPAD_*`; 0.8.1's `DpadHatBridge` turns those hat changes into synthetic
+D-pad key events for Controller Lab readout, shell/Quick Access navigation,
+remap capture, and pause-menu focus while leaving in-game stick behavior intact.
+The physical Xbox pad responded for all four D-pad directions in the Lab and
+pause menu, A/B responded, Quick Access navigation worked, and movement worked
+across Casino Kid II, Gunstar Heroes, Vagrant Story, and Paper Mario; no app
+`FATAL EXCEPTION` or ANR was recorded. No resting stick drift was reported, so
+no calibration UI was added in 0.8.1. Details:
+[docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md).
+
 ---
 
 ## 1. What we are building
@@ -141,7 +155,7 @@ Astra turns a Snapdragon Android handheld or phone into a console-like gaming de
 | Cartridge shelf | Library grid and carousel draw original cartridge shells at real-media aspects: NES 0.90 (120×133 mm, stepped lower corners, portrait label, ribbed grip), SNES 1.55 (136×88 mm, wide low shell, raised center deck, shoulder screws, landscape label), N64 0.77, Genesis 0.79, Game Boy 0.88, GBA 1.72, and DS 1.06. Labels show cached scraped box art or a typographic title only. No manufacturer wordmark, logo, or label artwork is reproduced. |
 | Play sessions and emulator close | Astra records the exact package it hands a game to. When the frontend returns, the hand-off is treated as ended and the duration is reported. With release enabled (default), `ActivityManager.killBackgroundProcesses` is called for that one emulator package; this is a background reclaim hint, not a force-stop, and the UI says `may still be running` when Android keeps the process. Embedded sessions count elapsed wall time and persist it to the library when the player closes. During embedded play, Back pauses the core and opens **Resume / Save states / Controller mapping / Restart from beginning / Exit session**; mapping is stored per core in `astradeck_controls`, uses console-specific labels, and Exit writes SRAM and the automatic resume point before finishing. Quick Access > **Lab** edits the same profiles without starting a game: it cycles installed cores, captures a key, resets that core's defaults, adjusts the stick deadzone, and persists immediately. PSX sessions switch the PCSX port to DualShock (`0x205`) so both sticks, L2/R2 and L3/R3 reach the game; BlastEm sessions publish `blastem_io_1 = gamepad6.1` and `blastem_io_2 = gamepad6.2` before `retro_load_game` so Genesis C and Z stay on the shoulders. Settings > Playback keeps the hand-off toggle, a manual close, and a **Force stop in Android settings** row that opens the emulator's App Info page. No root, Shizuku, or accessibility service. |
 | Save states and Instant Resume | Embedded save states live in app-private `files/savestates/<sha256(gameId)>.slot<N>.state` with metadata in `astradeck_savestates`; nothing is written to shared storage. Slot 0 is the automatic resume point written when an embedded session pauses, backgrounds, or exits; slots 1–4 are manual checkpoints. The pause menu's **Save states** timeline supports load, save/overwrite, update resume point, and delete confirmation. **RESUME** badges appear on game cards, the console carousel, Library wheel, and Game Detail when slot 0 matches the game's embedded core; Game Detail adds a **Saves** tab listing all five slots with READY / DIFFERENT CORE / EMPTY status and inline delete. States from another core stay visible but are marked **DIFFERENT CORE** and cannot be loaded. Deleting a state never touches SRAM or in-game saves. |
-| Controller Lab | Quick Access > **Lab** exposes **Controller Lab**: live input chips and stick/axis readouts fed only by real Android key/joystick events through `ControllerInputMonitor`, the reported pad name, mapped actions, and unmapped held keys, with **Clear live readout** and no simulated FPS, battery, or connection figures. The same tab keeps per-core button remapping (direct bind on focused rows, Back/Guide cancels capture, Reset defaults) and a persisted **Stick deadzone** (`stick_deadzone` in `astradeck_controls`, default 45%, steps 25/35/45/55/65%) that governs when the left stick counts as a D-pad direction in Astra's embedded player; the right stick stays analog. |
+| Controller Lab | Quick Access > **Lab** exposes **Controller Lab**: live input chips and stick/axis readouts fed only by real Android key/joystick events through `ControllerInputMonitor`, the reported pad name, mapped actions, and unmapped held keys, with **Clear live readout** and no simulated FPS, battery, or connection figures. Hat-axis-only D-pads (such as the Xbox Wireless Controller) are bridged by `DpadHatBridge` into real `KEYCODE_DPAD_*` events so they appear in the readout and drive shell/overlay navigation. The same tab keeps per-core button remapping (direct bind on focused rows, Back/Guide cancels capture, Reset defaults) and a persisted **Stick deadzone** (`stick_deadzone` in `astradeck_controls`, default 45%, steps 25/35/45/55/65%) that governs when the left stick counts as a D-pad direction in Astra's embedded player; the right stick stays analog. |
 | Ambient Artwork | Settings > Appearance > **Ambient Artwork** selects **Off / Subtle** (default) **/ Vivid** (`ambient_artwork` in `astradeck_ui`). The selected game's cached cover is decoded at 320 px, blurred, and composited under a palette scrim with a 560 ms crossfade on Home (console spotlight or shelves selection), Library wheel, and Game Detail; other tabs keep the pure theme backdrop. It only reuses covers already in app-private `files/boxart` — it never fetches from the backdrop — and games without a cached cover keep the theme backdrop; **Off** restores the pure theme backdrop. |
 | Smart Collections | Library's built-in collections row offers **Recently played**, **Resume ready** (matching auto slot-0 state), **Unplayed**, and **By platform** with live counts. Selecting a collection filters both wheel and grid and replaces the source chips; **By platform** adds platform chips that narrow the selected collection. Sort: Recent keeps a natural order, each collection has a tailored empty state and message, and **Reset filters** clears the query and collection together. |
 | Android device data | Real manufacturer, model, SoC, ABI, Android/API, RAM, storage, battery, charging, thermal status, network transport, and EGL/Vulkan readings. |
@@ -154,8 +168,8 @@ Astra turns a Snapdragon Android handheld or phone into a console-like gaming de
 | Onboarding and Quick Access | Real hardware, library, emulator, runtime, and profile values. Runtime and routing limitations are stated explicitly; no fake FPS or tunnel status, and Controller Lab shows only live input events. |
 | Desktop companion | Settings and Logs pages use a real loopback ADB bridge. Dashboard, Library, Downloads, Runtime, Drivers, and Network are labelled UI prototypes backed by sample data; they show explicit empty states and disabled runtime/tunnel actions. The Tauri native window is unbuilt because Rust/MSVC is unavailable here. |
 | Progress and achievements | Per-game playtime accumulates for embedded sessions and observed external launches, and is shown on cards as `N min played · Last played …`. RetroAchievements uses the official web API with the user's username and web API key stored in app-private preferences. Astra caches the console game list (`API_GetGameList.php?i=<consoleId>&f=1`), matches cartridge ROMs locally by MD5 (stripping 512-byte copier headers; byte-swapping `.v64` and word-reversing `.n64` first), and batches progress through `API_GetUserProgress.php`. Cards show progress, mastery badges, and achievement counts without opening a browser. Disc and arcade hashing are not attempted yet. |
-| Build | Debug and signed release APKs build. 0.8.0 is `versionCode 11`, min SDK 31, target SDK 36; release builds are non-debuggable. Two flavors share `com.astradeck`: **full** bundles the GPL-compatible cores, **libre** ships no core binaries and provisions them as signed core packs. |
-| Device verification | The signed 0.8.0 Full release (`versionCode 11`, non-debuggable) installed over the signed 0.7.0 lineage on an AYN Odin 2 Portal with app data, the 1,164-title library, and save states intact. Cold start rendered the 14-second observatory-gate star-A boot sequence (skipped by a key press) and the new vector badge; Library showed the Smart Collections row; Game Detail showed the RESUME badge and ambient wash; Resume loaded the 35,840-byte automatic slot-0 state into Mesen; the pause menu opened Save states / Controller mapping / Restart from beginning / Exit session; the auto resume point survived a device reboot; Exit session returned to Game Detail with **15 min played · Last played Just now**; Quick Access > Lab rendered the live Controller Lab; and no app `FATAL EXCEPTION` or ANR was recorded. The development pass additionally exercised the Save State Timeline and Saves tab, Controller Lab direct bind/reset/deadzone persistence, Ambient Artwork levels and crossfade, and Smart Collections filters, counts, empty states, Reset filters, and D-pad focus. The pass used injected key events and touch taps rather than the physical pad. |
+| Build | Debug and signed release APKs build. 0.8.1 is `versionCode 12`, min SDK 31, target SDK 36; release builds are non-debuggable. Two flavors share `com.astradeck`: **full** bundles the GPL-compatible cores, **libre** ships no core binaries and provisions them as signed core packs. |
+| Device verification | The signed 0.8.0 Full release (`versionCode 11`, non-debuggable) installed over the signed 0.7.0 lineage on an AYN Odin 2 Portal with app data, the 1,164-title library, and save states intact. Cold start rendered the 14-second observatory-gate star-A boot sequence (skipped by a key press) and the new vector badge; Library showed the Smart Collections row; Game Detail showed the RESUME badge and ambient wash; Resume loaded the 35,840-byte automatic slot-0 state into Mesen; the pause menu opened Save states / Controller mapping / Restart from beginning / Exit session; the auto resume point survived a device reboot; Exit session returned to Game Detail with **15 min played · Last played Just now**; Quick Access > Lab rendered the live Controller Lab; and no app `FATAL EXCEPTION` or ANR was recorded. The development pass additionally exercised the Save State Timeline and Saves tab, Controller Lab direct bind/reset/deadzone persistence, Ambient Artwork levels and crossfade, and Smart Collections filters, counts, empty states, Reset filters, and D-pad focus. The 0.8.0 pass used injected key events and touch taps rather than the physical pad; the follow-up 0.8.1 Full release (`versionCode 12`) installed over 0.8.0 and completed the physical Xbox Wireless Controller pass, confirming the hat-axis D-pad bridge in Controller Lab, Quick Access, the Casino Kid II pause menu, and gameplay movement across all four embedded games. |
 
 See [docs/11-implementation-status.md](docs/11-implementation-status.md) for the exact sources, boundaries, and bridge API, and [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md) for the latest hardware log.
 
@@ -218,7 +232,7 @@ cd AstraDeck/android
 .\gradlew.bat :app:assembleFullRelease :app:assembleLibreRelease
 ```
 
-Outputs: `app/build/outputs/apk/full/release/app-full-release.apk` (bundled cores) and `app/build/outputs/apk/libre/release/app-libre-release.apk` (blob-free for F-Droid) — both v3-signed, non-debuggable, min SDK 31, target SDK 36. The current artifacts are version `0.8.0` (`versionCode 11`); sizes and checksums are recorded in [docs/11-implementation-status.md](docs/11-implementation-status.md).
+Outputs: `app/build/outputs/apk/full/release/app-full-release.apk` (bundled cores) and `app/build/outputs/apk/libre/release/app-libre-release.apk` (blob-free for F-Droid) — both v3-signed, non-debuggable, min SDK 31, target SDK 36. The current artifacts are version `0.8.1` (`versionCode 12`); sizes and checksums are recorded in [docs/11-implementation-status.md](docs/11-implementation-status.md).
 
 **Back up the keystore and `keystore.properties` securely and never commit them.** Every future update must be signed with the same key; losing it prevents upgrading installed copies.
 
@@ -319,9 +333,9 @@ flowchart LR
 | [docs/09-testing.md](docs/09-testing.md) | Device matrix, test levels, benchmarks, CI, compatibility database |
 | [docs/10-risks.md](docs/10-risks.md) | Risk register and mitigations |
 | [docs/11-implementation-status.md](docs/11-implementation-status.md) | Verified download sources, real/stub boundaries, bridge API, release artifact |
-| [docs/12-dual-screen.md](docs/12-dual-screen.md) | Dual-screen companion design and verification contract (documented, not implemented in 0.8.0) |
+| [docs/12-dual-screen.md](docs/12-dual-screen.md) | Dual-screen companion design and verification contract (documented, not implemented in 0.8.1) |
 | [docs/libretro-cores.md](docs/libretro-cores.md) | Bundled/downloaded core licenses, files, and upstream source |
-| [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md) | Latest on-device verification record (0.8.0) |
+| [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md) | Latest on-device verification record (0.8.0 and 0.8.1 physical-controller pass) |
 | [docs/adr/](docs/adr/) | Architecture decision records (including ADR-0007 dual-screen direction) |
 
 ## 7. Feasibility warning

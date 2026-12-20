@@ -15,12 +15,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.astradeck.data.AppGraph
 import com.astradeck.emulation.ControllerInputMonitor
+import com.astradeck.emulation.DpadHatBridge
 import com.astradeck.ui.AstraApp
 import com.astradeck.ui.DeckShortcuts
 
 class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** Xbox-style pads report their D-pad as hat axes; this turns those into keys. */
+    private val hatDpad = DpadHatBridge()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -54,6 +58,7 @@ class MainActivity : ComponentActivity() {
         // this window, so drop held state instead of leaving a key stuck in
         // the Controller Lab readout.
         ControllerInputMonitor.releaseTransient()
+        hatDpad.reset()
     }
 
     /**
@@ -79,9 +84,15 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /** Analog stick, hat and trigger axes feed the Controller Lab readout. */
+    /**
+     * Analog stick, hat and trigger axes feed the Controller Lab readout.
+     * Hat-axis D-pad changes are also bridged into D-pad key events so the Lab
+     * logs them and shell focus / remap capture see the same keys a key-reporting
+     * pad would send.
+     */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         ControllerInputMonitor.onMotionEvent(event)
+        hatDpad.onMotionEvent(event) { key -> dispatchKeyEvent(key) }
         return super.dispatchGenericMotionEvent(event)
     }
 }
