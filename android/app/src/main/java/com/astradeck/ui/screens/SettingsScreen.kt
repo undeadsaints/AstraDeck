@@ -50,6 +50,7 @@ import com.astradeck.ui.focus.InitialFocus
 import com.astradeck.ui.focus.SpatialFocusController
 import com.astradeck.ui.focus.deckFocusable
 import com.astradeck.ui.theme.DeckColors
+import com.astradeck.ui.theme.AmbientArtworkLevel
 import com.astradeck.ui.theme.ClockFormat
 import com.astradeck.ui.theme.DeckIconStyle
 import com.astradeck.ui.theme.DeckTheme
@@ -108,6 +109,8 @@ fun SettingsScreen(
     onHomeLayoutChange: (HomeLayout) -> Unit = {},
     clockFormat: ClockFormat = ClockFormat.H24,
     onClockFormatChange: (ClockFormat) -> Unit = {},
+    ambientLevel: AmbientArtworkLevel = AmbientArtworkLevel.SUBTLE,
+    onAmbientLevelChange: (AmbientArtworkLevel) -> Unit = {},
     achievementStatus: AchievementStatus = AchievementStatus(),
     achievementCredentials: RaCredentials? = null,
     onAchievementsSignIn: (String, String) -> Unit = { _, _ -> },
@@ -489,6 +492,8 @@ fun SettingsScreen(
                             onUiScaleChange = onUiScaleChange,
                             displayFilter = displayFilter,
                             onDisplayFilterChange = onDisplayFilterChange,
+                            ambientLevel = ambientLevel,
+                            onAmbientLevelChange = onAmbientLevelChange,
                             customThemes = customThemes,
                             activeCustomId = activeCustomId,
                             onApplyCustomTheme = onApplyCustomTheme,

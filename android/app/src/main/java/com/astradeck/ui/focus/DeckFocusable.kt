@@ -21,15 +21,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -107,7 +110,17 @@ fun Modifier.deckFocusable(
             scaleY = focusScale * pressScale
         }
         .onGloballyPositioned { coordinates ->
-            controller.updateBounds(id, coordinates.boundsInWindow())
+            // Map both corners instead of using clipped bounds: children that
+            // are scrolled out of a scroll container still report their real
+            // position, so the D-pad can reach them. Focusing one triggers
+            // bringIntoView, which scrolls the container to reveal it. Mapping
+            // both corners keeps layer scale/transform centers accurate.
+            val size = coordinates.size
+            val topLeft = coordinates.localToWindow(Offset.Zero)
+            val bottomRight = coordinates.localToWindow(
+                Offset(size.width.toFloat(), size.height.toFloat()),
+            )
+            controller.updateBounds(id, Rect(topLeft, bottomRight))
         }
         .then(
             if (autoBringIntoView) {
@@ -127,6 +140,13 @@ fun Modifier.deckFocusable(
             }
         }
         .focusRequester(requester)
+        // Compose's clickable focus target is SystemDefined and refuses focus
+        // while Android is in touch mode, which made InitialFocus silently fail
+        // on cold start until the first hardware key press. Give the control a
+        // dedicated always-focusable target and leave clickable responsible
+        // only for pointer input, press feedback, and semantics.
+        .focusTarget()
+        .focusProperties { canFocus = false }
         .clickable(
             interactionSource = interactionSource,
             indication = null,

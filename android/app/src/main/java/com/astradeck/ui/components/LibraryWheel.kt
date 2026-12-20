@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.Game
 import com.astradeck.model.RomSystemCatalog
 import com.astradeck.ui.focus.DeckDirection
@@ -79,6 +80,7 @@ fun LibraryWheel(
     modifier: Modifier = Modifier,
     initialSelectedGameId: String? = null,
     onSelectedGameChange: (String) -> Unit = {},
+    resumeStates: Map<String, SaveStateStore.Info> = emptyMap(),
 ) {
     if (games.isEmpty()) return
 
@@ -99,6 +101,12 @@ fun LibraryWheel(
         )
     }
 
+    // Report the landing selection too, so ambient artwork has a game to show
+    // before the first scroll.
+    LaunchedEffect(selected.id) {
+        onSelectedGameChange(selected.id)
+    }
+
     fun select(index: Int) {
         val next = index.coerceIn(0, games.lastIndex)
         if (next == safeIndex) return
@@ -117,6 +125,7 @@ fun LibraryWheel(
                 game = selected,
                 index = safeIndex,
                 count = games.size,
+                resumeInfo = resumeStates[selected.id],
                 onOpenGame = onOpenGame,
                 modifier = Modifier
                     .weight(1f)
@@ -182,6 +191,7 @@ fun LibraryWheel(
                                 .clickable { select(index) },
                             tilt = 0f,
                             statusBadge = index == safeIndex,
+                            resumeSavedAtMs = resumeStates[game.id]?.savedAtMs,
                         )
                     }
                 }
@@ -235,6 +245,7 @@ private fun WheelMediaPanel(
     game: Game,
     index: Int,
     count: Int,
+    resumeInfo: SaveStateStore.Info?,
     onOpenGame: (Game) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -294,6 +305,18 @@ private fun WheelMediaPanel(
                         if (current.romPlatformKey != null) {
                             PlatformTag(current.romPlatformKey)
                         }
+                        if (resumeInfo != null) {
+                            ResumeBadge(savedAtMs = resumeInfo.savedAtMs, compact = true)
+                        }
+                    }
+                    if (resumeInfo != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Auto resume ready · ${SaveStateStore.relativeTime(resumeInfo.savedAtMs)}",
+                            style = DeckTypography.labelSmall,
+                            color = DeckColors.AccentBright,
+                            letterSpacing = 0.5.sp,
+                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -327,11 +350,25 @@ private fun WheelMediaPanel(
                             }
                         },
                     )
+                    if (resumeInfo != null) {
+                        MetadataLine(
+                            label = "RESUME",
+                            value = "Auto · " + SaveStateStore.absoluteTime(resumeInfo.savedAtMs),
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "D-pad up / down rolls the wheel · A opens",
+                        text = if (resumeInfo != null) {
+                            "D-pad up / down rolls the wheel · A opens · resume ready"
+                        } else {
+                            "D-pad up / down rolls the wheel · A opens"
+                        },
                         style = DeckTypography.labelSmall,
-                        color = DeckColors.TextTertiary,
+                        color = if (resumeInfo != null) {
+                            DeckColors.AccentBright
+                        } else {
+                            DeckColors.TextTertiary
+                        },
                     )
                 }
             }

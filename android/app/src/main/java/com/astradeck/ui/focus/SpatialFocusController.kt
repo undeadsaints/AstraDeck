@@ -116,6 +116,19 @@ class SpatialFocusController {
         return requestFocus(node)
     }
 
+    /**
+     * Focuses the top-most node in [group]. Used when a vertical move should
+     * enter a scrollable content pane instead of the footer that happens to sit
+     * closer on screen.
+     */
+    fun focusFirstInGroup(group: String, layer: String = activeLayer): Boolean {
+        val node = nodes.values
+            .filter { it.layer == layer && it.group == group && it.bounds != Rect.Zero }
+            .minWithOrNull(compareBy<FocusNode>({ it.bounds.top }, { it.bounds.left }))
+            ?: return false
+        return requestFocus(node)
+    }
+
     fun setActiveLayer(layer: String) {
         if (layer == activeLayer) return
         savedFocus[activeLayer] = focusedId

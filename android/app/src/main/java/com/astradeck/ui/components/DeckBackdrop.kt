@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
+import com.astradeck.ui.theme.AmbientArtworkLevel
 import com.astradeck.ui.theme.DeckArtwork
 import com.astradeck.ui.theme.DeckBackdropStyle
 import com.astradeck.ui.theme.LocalDeckPalette
@@ -21,10 +22,16 @@ import com.astradeck.ui.theme.LocalDeckStyle
  * Theme-aware backdrop. The palette and geometry always come from the active
  * theme; optionally an original illustrated scene (or a user image from a theme
  * pack) sits underneath the procedural light, grid, scanline, petal, or halftone
- * layer. Nothing is animated per frame.
+ * layer. When [ambientLevel] is enabled and a focused game has cached cover art,
+ * a blurred wash of that cover layers between the theme artwork and the
+ * procedural light. Nothing is animated per frame.
  */
 @Composable
-fun DeckBackdrop(modifier: Modifier = Modifier) {
+fun DeckBackdrop(
+    modifier: Modifier = Modifier,
+    ambientCoverPath: String? = null,
+    ambientLevel: AmbientArtworkLevel = AmbientArtworkLevel.OFF,
+) {
     val palette = LocalDeckPalette.current
     val style = LocalDeckStyle.current
     val hasArtwork = style.artwork != DeckArtwork.NONE || !style.artworkPath.isNullOrBlank()
@@ -55,9 +62,13 @@ fun DeckBackdrop(modifier: Modifier = Modifier) {
             }
         }
 
-        Canvas(Modifier.fillMaxSize()) {
-            if (!hasArtwork) drawRect(palette.background)
+        AmbientArtwork(
+            coverPath = ambientCoverPath,
+            level = ambientLevel,
+            modifier = Modifier.fillMaxSize(),
+        )
 
+        Canvas(Modifier.fillMaxSize()) {
             when (style.backdrop) {
             DeckBackdropStyle.AURORA -> {
                 drawRect(

@@ -27,10 +27,12 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.astradeck.data.AppGraph
 import com.astradeck.model.Game
+import com.astradeck.model.formatBytes
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.locks.LockSupport
@@ -61,7 +63,7 @@ private val STROKE_STRONG = Color.argb(74, 255, 255, 255)
  */
 class EmbeddedPlayerActivity : Activity() {
 
-    private enum class OverlayMode { HIDDEN, MENU, MAPPING, EXIT }
+    private enum class OverlayMode { HIDDEN, MENU, SAVES, SLOT, CONFIRM_DELETE, MAPPING, EXIT }
 
     private class FocusTarget(
         val view: View,
@@ -77,6 +79,8 @@ class EmbeddedPlayerActivity : Activity() {
     private var playGameId: String? = null
     private var playRecorded = false
     private var fatalError = false
+    private var skipPauseStateSave = false
+    private var resumedFromState = false
 
     private var overlay: FrameLayout? = null
     private var overlayMode = OverlayMode.HIDDEN
@@ -88,6 +92,7 @@ class EmbeddedPlayerActivity : Activity() {
     private var swallowKeyUp = -1
 
     private var mapping: MutableMap<Int, Int> = mutableMapOf()
+    private var activeSlot: Int = SaveStateStore.AUTO_SLOT
     private var coreId = ""
     private var coreName = ""
     private var gameTitle = ""
@@ -136,11 +141,13 @@ class EmbeddedPlayerActivity : Activity() {
             title,
             romUri,
             romTreeUri,
+            ControllerMappingStore.stickDeadzone(this),
         )
         session = newSession
         if (newSession.error == null) {
             playStartedAtMs = System.currentTimeMillis()
             playGameId = gameId
+            resumedFromState = newSession.restoreAutoState()
         }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -186,6 +193,9 @@ class EmbeddedPlayerActivity : Activity() {
         setContentView(root)
         hideSystemBars()
         registerBackCallback()
+        if (resumedFromState) {
+            Toast.makeText(this, "Resumed from your last state", Toast.LENGTH_SHORT).show()
+        }
 
         newSession.error?.let { message ->
             errors.text = "$message\n\nBack exits"
@@ -208,6 +218,9 @@ class EmbeddedPlayerActivity : Activity() {
         stopLoop()
         session?.pauseAudio()
         session?.save()
+        if (!skipPauseStateSave && !fatalError && session?.error == null) {
+            session?.saveState(SaveStateStore.AUTO_SLOT)
+        }
         super.onPause()
     }
 
@@ -353,9 +366,11 @@ class EmbeddedPlayerActivity : Activity() {
         }
         captureAction = null
         captureValue = null
+        skipPauseStateSave = true
         stopLoop()
         recordPlaytime()
         session?.save()
+        session?.saveState(SaveStateStore.AUTO_SLOT)
         finish()
     }
 
@@ -379,10 +394,287 @@ class EmbeddedPlayerActivity : Activity() {
         val panel = newPanel()
         addHeader(panel, "PAUSED", gameTitle, coreName)
         addMenuButton(panel, "Resume", false) { closeOverlay() }
+        addMenuButton(panel, "Save states", false) { showSaveStatesPanel(0) }
         addMenuButton(panel, "Controller mapping", false) { showMappingPanel(0) }
+        addMenuButton(panel, "Restart from beginning", false) { restartFromBeginning() }
         addMenuButton(panel, "Exit session", true) { showExitPanel() }
         addHint(panel, "A select  ·  B or Back resume")
         showPanel(panel, columns = 1, startFocus = 0)
+    }
+
+    // ---------------------------------------------------------------------
+    // Save-state timeline
+    // ---------------------------------------------------------------------
+
+    private fun savedGameId(): String = playGameId.orEmpty()
+
+    private fun coreLabel(id: String): String = when {
+        id.isBlank() -> "Unknown core"
+        id == coreId -> coreName
+        else -> EmbeddedCoreCatalog.byId(id)?.name ?: id
+    }
+
+    private fun slotSummary(info: SaveStateStore.Info): String = buildString {
+        append("Saved ")
+        append(SaveStateStore.absoluteTime(info.savedAtMs))
+        append("  ·  ")
+        append(formatBytes(info.sizeBytes))
+        append("  ·  ")
+        append(coreLabel(info.coreId))
+    }
+
+    private fun addSlotRow(
+        panel: LinearLayout,
+        slot: Int,
+        info: SaveStateStore.Info?,
+        onConfirm: () -> Unit,
+    ) {
+        val available = info != null
+        val wrongCore = info != null &&
+            info.coreId.isNotBlank() &&
+            info.coreId != coreId
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(SURFACE, STROKE, 12)
+            isClickable = true
+            setOnClickListener { onConfirm() }
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val name = textView(
+            SaveStateStore.slotName(slot).uppercase(),
+            12f,
+            if (available) ACCENT else TEXT_TERTIARY,
+            medium = true,
+        ).apply { letterSpacing = 0.12f }
+        val status = textView(
+            when {
+                wrongCore -> "DIFFERENT CORE"
+                available -> "READY"
+                else -> "EMPTY"
+            },
+            11f,
+            when {
+                wrongCore -> DANGER
+                available -> TEXT_SECONDARY
+                else -> TEXT_TERTIARY
+            },
+            medium = true,
+        )
+        top.addView(
+            name,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        top.addView(
+            status,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        row.addView(
+            top,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        val detail = textView(
+            if (info != null) slotSummary(info) else "No state saved in this slot yet",
+            13f,
+            if (wrongCore) DANGER else if (available) TEXT_SECONDARY else TEXT_TERTIARY,
+        ).apply {
+            setPadding(0, dp(5), 0, 0)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        row.addView(
+            detail,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        panel.addView(
+            row,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) },
+        )
+        focusTargets += FocusTarget(row, false, onConfirm)
+    }
+
+    private fun showSaveStatesPanel(startFocus: Int) {
+        overlayMode = OverlayMode.SAVES
+        activeSlot = SaveStateStore.AUTO_SLOT
+        captureAction = null
+        captureValue = null
+        focusTargets.clear()
+
+        val gameId = savedGameId()
+        val slots = SaveStateStore.slots(this, gameId)
+        val panel = newPanel()
+        addHeader(
+            panel,
+            "SAVE STATES",
+            "Save state timeline",
+            "$gameTitle  ·  $coreName  ·  app-private storage",
+        )
+        slots.forEachIndexed { slot, info ->
+            addSlotRow(panel, slot, info) { showSlotPanel(slot) }
+        }
+        addHint(panel, "Automatic resume point plus four manual slots  ·  A opens actions  ·  B back")
+        showPanel(panel, columns = 1, startFocus = startFocus)
+    }
+
+    private fun showSlotPanel(slot: Int) {
+        val safeSlot = slot.coerceIn(0, SaveStateStore.SLOT_COUNT - 1)
+        activeSlot = safeSlot
+        overlayMode = OverlayMode.SLOT
+        captureAction = null
+        captureValue = null
+        focusTargets.clear()
+
+        val info = SaveStateStore.info(this, savedGameId(), safeSlot)
+        val slotName = SaveStateStore.slotName(safeSlot)
+        val panel = newPanel()
+        addHeader(
+            panel,
+            slotName.uppercase(),
+            slotName,
+            when {
+                info == null -> "Empty slot  ·  save the current game here"
+                info.coreId.isNotBlank() && info.coreId != coreId ->
+                    "${slotSummary(info)}  ·  saved with a different core"
+                else -> slotSummary(info)
+            },
+        )
+        val wrongCore = info != null && info.coreId.isNotBlank() && info.coreId != coreId
+        if (info != null) {
+            addMenuButton(
+                panel,
+                if (wrongCore) "Load unavailable · different core" else "Load state",
+                false,
+            ) { loadStateFromSlot(safeSlot) }
+        }
+        val saveLabel = when {
+            safeSlot == SaveStateStore.AUTO_SLOT && info != null -> "Update resume point"
+            info != null -> "Overwrite $slotName"
+            else -> "Save to $slotName"
+        }
+        addMenuButton(panel, saveLabel, false) { saveStateFromSlot(safeSlot) }
+        if (info != null) {
+            addMenuButton(panel, "Delete state", true) { showDeleteStatePanel(safeSlot) }
+        }
+        addMenuButton(panel, "Back to timeline", false) { showSaveStatesPanel(safeSlot) }
+        addHint(panel, "Saving captures the exact point that is running now")
+        showPanel(panel, columns = 1, startFocus = 0)
+    }
+
+    private fun showDeleteStatePanel(slot: Int) {
+        val safeSlot = slot.coerceIn(0, SaveStateStore.SLOT_COUNT - 1)
+        activeSlot = safeSlot
+        overlayMode = OverlayMode.CONFIRM_DELETE
+        captureAction = null
+        captureValue = null
+        focusTargets.clear()
+
+        val slotName = SaveStateStore.slotName(safeSlot)
+        val info = SaveStateStore.info(this, savedGameId(), safeSlot)
+        val panel = newPanel()
+        addHeader(
+            panel,
+            "DELETE STATE",
+            "Delete $slotName?",
+            info?.let { slotSummary(it) } ?: "This slot is already empty",
+        )
+        panel.addView(
+            textView(
+                "Only the app-private save-state file is removed. In-game saves " +
+                    "and save RAM are not touched. This cannot be undone.",
+                13f,
+                TEXT_SECONDARY,
+            ).apply { setLineSpacing(dp(3).toFloat(), 1f) },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(4) },
+        )
+        addMenuButton(panel, "Keep state", false) { showSlotPanel(safeSlot) }
+        addMenuButton(panel, "Delete $slotName", true) {
+            val active = session
+            if (active != null) {
+                active.clearState(safeSlot)
+            } else {
+                SaveStateStore.deleteSlot(this, savedGameId(), safeSlot)
+            }
+            Toast.makeText(this, "$slotName deleted", Toast.LENGTH_SHORT).show()
+            showSaveStatesPanel(safeSlot)
+        }
+        addHint(panel, "A select  ·  B back")
+        showPanel(panel, columns = 1, startFocus = 0)
+    }
+
+    private fun saveStateFromSlot(slot: Int) {
+        val active = session ?: return
+        val slotName = SaveStateStore.slotName(slot)
+        val saved = active.saveState(slot)
+        Toast.makeText(
+            this,
+            if (saved) "$slotName saved" else "This core could not save a state",
+            Toast.LENGTH_SHORT,
+        ).show()
+        showSlotPanel(slot)
+    }
+
+    private fun loadStateFromSlot(slot: Int) {
+        val active = session ?: return
+        val info = SaveStateStore.info(this, savedGameId(), slot)
+        if (info == null) {
+            Toast.makeText(
+                this,
+                "${SaveStateStore.slotName(slot)} is empty",
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (info.coreId.isNotBlank() && info.coreId != coreId) {
+            Toast.makeText(
+                this,
+                "Saved with ${coreLabel(info.coreId)} · this session uses $coreName",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (active.loadState(slot)) {
+            Toast.makeText(
+                this,
+                "Loaded ${SaveStateStore.slotName(slot).lowercase()}",
+                Toast.LENGTH_SHORT,
+            ).show()
+            closeOverlay()
+        } else {
+            Toast.makeText(
+                this,
+                "That saved state could not be loaded",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    private fun restartFromBeginning() {
+        val active = session ?: return
+        active.reset()
+        // Drop the pre-restart resume point right away so a crash or process
+        // death after the reset cannot bring the old state back. The next
+        // pause, background, or exit writes a fresh slot 0 for this run.
+        active.clearState(SaveStateStore.AUTO_SLOT)
+        Toast.makeText(this, "Restarted from the beginning", Toast.LENGTH_SHORT).show()
+        closeOverlay()
     }
 
     private fun showMappingPanel(startFocus: Int) {
@@ -476,8 +768,9 @@ class EmbeddedPlayerActivity : Activity() {
         addHeader(panel, "EXIT SESSION", "Close this game?", coreName)
         panel.addView(
             textView(
-                "SRAM and in-game saves are written before the core shuts down. " +
-                    "Your playtime and achievements are kept in the library.",
+                "SRAM, your automatic resume point, and in-game saves are written " +
+                    "before the core shuts down. Your playtime and achievements are kept " +
+                    "in the library.",
                 13f,
                 TEXT_SECONDARY,
             ).apply { setLineSpacing(dp(3).toFloat(), 1f) },
@@ -593,6 +886,9 @@ class EmbeddedPlayerActivity : Activity() {
     private fun handleOverlayBack() {
         when (overlayMode) {
             OverlayMode.MENU -> closeOverlay()
+            OverlayMode.SAVES -> showMenuPanel()
+            OverlayMode.SLOT -> showSaveStatesPanel(activeSlot)
+            OverlayMode.CONFIRM_DELETE -> showSlotPanel(activeSlot)
             OverlayMode.MAPPING, OverlayMode.EXIT -> showMenuPanel()
             OverlayMode.HIDDEN -> Unit
         }

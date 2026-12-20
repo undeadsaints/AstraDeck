@@ -35,6 +35,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.Game
 import com.astradeck.model.GameSource
 import com.astradeck.model.RomSystemCatalog
@@ -76,6 +78,17 @@ private enum class LibraryView {
     WHEEL,
 }
 
+/**
+ * Built-in smart collections. They are computed from the library, play stats,
+ * and auto-resume metadata; nothing is curated or saved by hand.
+ */
+private enum class SmartCollection(val key: String, val label: String) {
+    RECENT("recent", "Recently played"),
+    RESUME("resume", "Resume ready"),
+    UNPLAYED("unplayed", "Unplayed"),
+    PLATFORMS("platforms", "By platform"),
+}
+
 @Composable
 fun LibraryScreen(
     controller: SpatialFocusController,
@@ -90,6 +103,7 @@ fun LibraryScreen(
     onWheelModeChange: (Boolean) -> Unit = {},
     initialSelectedGameId: String? = null,
     onSelectedGameChange: (String) -> Unit = {},
+    resumeStates: Map<String, SaveStateStore.Info> = emptyMap(),
     onRefresh: () -> Unit = {},
     onAddRomFolder: () -> Unit = {},
     homeMode: Boolean = false,
@@ -112,14 +126,29 @@ fun LibraryScreen(
     var sort by remember { mutableStateOf(LibrarySort.RECENT) }
     val view = if (homeMode || wheelMode) LibraryView.WHEEL else LibraryView.GRID
     var query by remember { mutableStateOf("") }
+    var collection by remember { mutableStateOf<SmartCollection?>(null) }
     val searchRequester = remember { FocusRequester() }
 
     val romGames = remember(games) { games.filter { it.romUri != null } }
     val platformCounts = remember(romGames) {
         romGames.groupingBy { it.romPlatformKey ?: "other" }.eachCount()
     }
+    val collectionCounts = remember(games, resumeStates, romGames) {
+        mapOf(
+            SmartCollection.RECENT to games.count {
+                it.source != GameSource.ANDROID && it.lastPlayedEpochMs > 0L
+            },
+            SmartCollection.RESUME to games.count { resumeStates.containsKey(it.id) },
+            SmartCollection.UNPLAYED to games.count {
+                it.source != GameSource.ANDROID &&
+                    it.lastPlayedEpochMs <= 0L &&
+                    it.playSessionCount == 0
+            },
+            SmartCollection.PLATFORMS to romGames.size,
+        )
+    }
 
-    val filtered = remember(filter, sort, query, games, platformKey) {
+    val filtered = remember(filter, sort, query, games, platformKey, collection, resumeStates) {
         val bySource = when (filter) {
             // Installed Android packages live in the App Drawer, never the game Library.
             LibraryFilter.ALL -> games.filter { it.source != GameSource.ANDROID }
@@ -144,11 +173,37 @@ fun LibraryScreen(
                     it.genre.contains(trimmed, ignoreCase = true)
             }
         }
-        when (sort) {
-            LibrarySort.RECENT -> searched.sortedBy { games.indexOf(it) }
-            LibrarySort.TITLE -> searched.sortedBy { it.title }
-            LibrarySort.SIZE -> searched.sortedByDescending { it.sizeGb }
-            LibrarySort.PLAYTIME -> searched.sortedByDescending { it.playtimeMinutes }
+        val scoped = when (collection) {
+            SmartCollection.RECENT -> searched.filter { it.lastPlayedEpochMs > 0L }
+            SmartCollection.RESUME -> searched.filter { resumeStates.containsKey(it.id) }
+            SmartCollection.UNPLAYED -> searched.filter {
+                it.lastPlayedEpochMs <= 0L && it.playSessionCount == 0
+            }
+            SmartCollection.PLATFORMS -> searched
+            null -> searched
+        }
+        val platformOrder = RomSystemCatalog.entries
+            .mapIndexed { index, system -> system.key to index }
+            .toMap()
+        when {
+            // Smart collections define their own natural order until the player
+            // picks an explicit A-Z, Size, or Playtime sort.
+            collection == SmartCollection.RESUME && sort == LibrarySort.RECENT ->
+                scoped.sortedByDescending { resumeStates[it.id]?.savedAtMs ?: 0L }
+            collection == SmartCollection.RECENT && sort == LibrarySort.RECENT ->
+                scoped.sortedByDescending { it.lastPlayedEpochMs }
+            collection == SmartCollection.PLATFORMS && sort == LibrarySort.RECENT ->
+                scoped.sortedWith(
+                    compareBy<Game> {
+                        platformOrder[it.romPlatformKey ?: "other"] ?: platformOrder.size
+                    }.thenBy { it.title.lowercase() },
+                )
+            else -> when (sort) {
+                LibrarySort.RECENT -> scoped.sortedBy { games.indexOf(it) }
+                LibrarySort.TITLE -> scoped.sortedBy { it.title }
+                LibrarySort.SIZE -> scoped.sortedByDescending { it.sizeGb }
+                LibrarySort.PLAYTIME -> scoped.sortedByDescending { it.playtimeMinutes }
+            }
         }
     }
 
@@ -264,6 +319,7 @@ fun LibraryScreen(
                         selected = filter == entry,
                         onClick = {
                             filter = entry
+                            collection = null
                             if (entry != LibraryFilter.ROMS) platformKey = null
                         },
                         controller = controller,
@@ -283,6 +339,51 @@ fun LibraryScreen(
                     group = "lib-filters",
                     icon = DeckIcon.Display,
                 )
+            }
+        }
+
+        if (!homeMode) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "COLLECTIONS",
+                    style = DeckTypography.labelSmall,
+                    color = DeckColors.TextTertiary,
+                    letterSpacing = 1.4.sp,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+                SmartCollection.entries.forEach { entry ->
+                    val count = collectionCounts[entry] ?: 0
+                    DeckChip(
+                        label = "${entry.label} · $count",
+                        selected = collection == entry,
+                        onClick = {
+                            if (collection == entry) {
+                                collection = null
+                                if (entry == SmartCollection.PLATFORMS) {
+                                    filter = LibraryFilter.ALL
+                                }
+                            } else {
+                                collection = entry
+                                platformKey = null
+                                filter = if (entry == SmartCollection.PLATFORMS) {
+                                    LibraryFilter.ROMS
+                                } else {
+                                    LibraryFilter.ALL
+                                }
+                            }
+                        },
+                        controller = controller,
+                        focusId = "lib-collection-${entry.key}",
+                        group = "lib-collections",
+                    )
+                }
             }
         }
 
@@ -348,16 +449,31 @@ fun LibraryScreen(
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (homeMode) "Your wheel is empty" else "No games match that filter",
+                        text = when {
+                            homeMode -> "Your wheel is empty"
+                            collection == SmartCollection.RESUME -> "No resume points yet"
+                            collection == SmartCollection.RECENT -> "Nothing played yet"
+                            collection == SmartCollection.UNPLAYED -> "Everything has been played"
+                            collection == SmartCollection.PLATFORMS -> "No ROMs match"
+                            else -> "No games match that filter"
+                        },
                         style = DeckTypography.headlineSmall,
                         color = DeckColors.TextPrimary,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (homeMode) {
-                            "Add a ROM folder or install a game. The carousel fills in automatically."
-                        } else {
-                            "Try a different source or clear the search field."
+                        text = when {
+                            homeMode ->
+                                "Add a ROM folder or install a game. The carousel fills in automatically."
+                            collection == SmartCollection.RESUME ->
+                                "Pause or exit a supported game once and it will be ready to resume here."
+                            collection == SmartCollection.RECENT ->
+                                "Launch a game and it will appear here, newest first."
+                            collection == SmartCollection.UNPLAYED ->
+                                "Every game in this view has been launched at least once."
+                            collection == SmartCollection.PLATFORMS ->
+                                "Add a ROM folder or choose another collection."
+                            else -> "Try a different source or clear the search field."
                         },
                         style = DeckTypography.bodyMedium,
                         color = DeckColors.TextSecondary,
@@ -373,6 +489,7 @@ fun LibraryScreen(
                                     filter = LibraryFilter.ALL
                                     platformKey = null
                                     query = ""
+                                    collection = null
                                 }
                             },
                             controller = controller,
@@ -420,6 +537,7 @@ fun LibraryScreen(
                                         group = "lib-grid",
                                         variant = GameCardVariant.Portrait,
                                         onClick = { onOpenGame(game) },
+                                        resumeSavedAtMs = resumeStates[game.id]?.savedAtMs,
                                     )
                                 }
                             }
@@ -433,6 +551,7 @@ fun LibraryScreen(
                     onOpenGame = onOpenGame,
                     initialSelectedGameId = initialSelectedGameId,
                     onSelectedGameChange = onSelectedGameChange,
+                    resumeStates = resumeStates,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),

@@ -201,6 +201,7 @@ fun GameCartridge(
     modifier: Modifier = Modifier,
     tilt: Float = 0f,
     statusBadge: Boolean = false,
+    resumeSavedAtMs: Long? = null,
 ) {
     val kind = remember(game.romPlatformKey) { kindFor(game) }
     val materials = materialsFor(
@@ -294,6 +295,16 @@ fun GameCartridge(
                         tint = if (game.installed) DeckColors.Success else DeckColors.TextSecondary,
                     )
                 }
+            }
+
+            if (resumeSavedAtMs != null) {
+                ResumeBadge(
+                    savedAtMs = resumeSavedAtMs,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = width * 0.055f, bottom = height * 0.045f),
+                )
             }
         }
     }

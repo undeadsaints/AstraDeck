@@ -2,7 +2,7 @@
 
 A controller-first Android gaming frontend with a SteamOS-inspired interface, an embedded libretro player, and an owned Wine/Proton runtime roadmap.
 
-> Status: **0.7.0 — console carousel, N64, Switch-style App Drawer, per-core controller remapping, RetroAchievements, playtime, in-game menu.**
+> Status: **0.8.0 — Instant Resume and Save State Timeline, Controller Lab, Ambient Artwork, Smart Collections, programmatic star-A mark and 14-second boot sequence.**
 > The Android app scans launchable packages and user-granted ROM folders, keeps
 > Android apps in a dedicated App Drawer, and forms the game library from ROMs,
 > emulators, and future Windows entries. It downloads and verifies emulator
@@ -11,24 +11,35 @@ A controller-first Android gaming frontend with a SteamOS-inspired interface, an
 > bundled or downloaded core play in-process in Astra's embedded libretro player:
 > Mesen, Mesen-S, mGBA, Mupen64Plus-Next GLES3, and the rest of the bundled
 > catalog ship in the Full APK, and the Libre APK downloads signed core packs
-> from the libretro buildbot. Back during play opens an in-game menu with
-> **Resume**, a per-core **Controller mapping** panel, and **Exit session**. The 30-second boot sequence flies a rocket through
-> space that traces and fills the Astra A, and can be skipped by tap or key. Home
-> offers two layouts: the original cover wheel/shelves and an ES-DE-inspired
-> console carousel with a dark-tinted crossfading backdrop. Game cards show
-> playtime and live RetroAchievements progress without leaving the app. The AYN
-> Odin 2 Portal's built-in pad is detected through its AYN USB vendor ID so LB/RB
-> work even when no Compose control holds focus. Cartridge labels use only cached
-> scraped box art or the game's own title, never invented cover art. The
-> application ID remains `com.astradeck` for update continuity; the visible name
-> and icon are **Astra**. The desktop companion has a working loopback ADB bridge
-> for device inspection, installs, launches, pushes, and logcat. Packet routing
-> and the Wine execution engine are **not implemented**: selecting a network
-> profile never tunnels traffic, and Windows games cannot launch.
+> from the libretro buildbot. Embedded sessions write an automatic resume point
+> (slot 0) in app-private storage and show a **RESUME** badge on cards and game
+> pages; Back during play opens a menu with **Resume**, **Save states** (the
+> automatic resume point plus four manual checkpoint slots), **Controller
+> mapping**, **Restart from beginning**, and **Exit session**. Quick Access adds
+> a **Lab** tab with a live Controller Lab readout, per-core remapping, and a
+> persisted stick deadzone. The cold-start sequence is a 14-second observatory
+> gate that assembles Astra's programmatic star-A vector mark and can be skipped
+> by tap or key. Home offers two layouts: the original cover wheel/shelves and
+> an ES-DE-inspired console carousel with a dark-tinted crossfading backdrop.
+> Library adds built-in **Smart Collections** (Recently played, Resume ready,
+> Unplayed, By platform) with live counts, and **Ambient Artwork** (Off / Subtle
+> / Vivid in Settings > Appearance) reuses cached covers as a blurred wash on
+> Home, the Library wheel, and Game Detail without fetching extra art. Game
+> cards show playtime and live RetroAchievements progress without leaving the
+> app. The AYN Odin 2 Portal's built-in pad is detected through its AYN USB
+> vendor ID so LB/RB work even when no Compose control holds focus. Cartridge
+> labels use only cached scraped box art or the game's own title, never invented
+> cover art. Dual-screen support is documented in `docs/12-dual-screen.md` and
+> ADR-0007 only; no companion UI ships yet. The application ID remains
+> `com.astradeck` for update continuity; the visible name and icon are **Astra**.
+> The desktop companion has a working loopback ADB bridge for device inspection,
+> installs, launches, pushes, and logcat. Packet routing and the Wine execution
+> engine are **not implemented**: selecting a network profile never tunnels
+> traffic, and Windows games cannot launch.
 
 Signed Full and Libre APKs are attached to
 [GitHub Releases](https://github.com/undeadsaints/AstraDeck/releases). See
-[RELEASE_NOTES-0.7.0.md](RELEASE_NOTES-0.7.0.md) for highlights, checksums, and
+[RELEASE_NOTES-0.8.0.md](RELEASE_NOTES-0.8.0.md) for highlights, checksums, and
 known limitations.
 
 On 2026-12-05 the signed 0.3.2 APK updated an installed 0.3.1 copy on an AYN Odin
@@ -88,6 +99,23 @@ and `Pad1: Auto-enabling dualshock analog mode`. Library showed 1,164 titles and
 the connected Xbox controller's sticks and every physical button still need a
 hands-on pass.
 
+On 2026-12-20 the signed 0.8.0 Full release (`versionCode 11`, non-debuggable)
+installed over the prior signed 0.7.0 release lineage with app data, the
+1,164-title library, and save states intact. Cold start showed the new
+programmatic star-A badge and observatory boot sequence, and a key press skipped
+to Home. Library showed the Smart Collections row, Game Detail showed the RESUME
+badge and ambient wash, and Resume loaded the 35,840-byte automatic slot-0 state
+into Mesen. The new pause menu opened Save states, Controller mapping, Restart
+from beginning, and Exit session; the automatic resume point survived a device
+reboot, Exit session returned to Game Detail with **15 min played · Last played
+Just now**, Quick Access > Lab rendered the live Controller Lab, and no app
+`FATAL EXCEPTION` or ANR was recorded. The 0.8 development pass also exercised
+Save State Timeline slots, Controller Lab binding/deadzone, Ambient Artwork
+levels, and Smart Collections filters and empty states on-device. These checks
+used injected key events and touch taps, so the physical controller still needs
+a hands-on pass. Details:
+[docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md).
+
 ---
 
 ## 1. What we are building
@@ -111,21 +139,25 @@ Astra turns a Snapdragon Android handheld or phone into a console-like gaming de
 | Box art | Opt-in per-ROM fetch from the keyless public `libretro-thumbnails` GitHub catalog. Matching runs on-device against the ROM filename, selected covers are downscaled to a 900 px WebP in app-private `files/boxart`, and nothing is uploaded. Each platform uses its own public catalog; `rvz` merges the GameCube and Wii indexes. **Find another cover** ranks real catalog entries with token-aware matching and also supports a manual title search, showing region, source, and on-device relevance before download. Covers can be refreshed or removed per game, and Settings > Storage can fetch all missing covers or clear the cache. Leading shelf indices are stripped before matching, with 1900–2099 years protected, and a cartridge without a cached cover shows only the game title instead of invented art. No artwork ships with the app. |
 | Emulation and App Drawer | **Emulation** is a console-style shelf with platform chips, recent-first tiles, a focused-game panel, and Play/Details actions; the emulator manager moves behind **Systems**. **App Drawer** is the home for installed `GameSource.ANDROID` packages: a centered Switch-style carousel with 168 dp cells, a raised focused plate, dimmed neighbors, a hero title/metadata block, an A–Z jump strip, search, All/Games/Apps filters, and direct package launch. Android packages are filtered out of Library, Home shelves, and the console carousel; emulators stay under Emulation. |
 | Cartridge shelf | Library grid and carousel draw original cartridge shells at real-media aspects: NES 0.90 (120×133 mm, stepped lower corners, portrait label, ribbed grip), SNES 1.55 (136×88 mm, wide low shell, raised center deck, shoulder screws, landscape label), N64 0.77, Genesis 0.79, Game Boy 0.88, GBA 1.72, and DS 1.06. Labels show cached scraped box art or a typographic title only. No manufacturer wordmark, logo, or label artwork is reproduced. |
-| Play sessions and emulator close | Astra records the exact package it hands a game to. When the frontend returns, the hand-off is treated as ended and the duration is reported. With release enabled (default), `ActivityManager.killBackgroundProcesses` is called for that one emulator package; this is a background reclaim hint, not a force-stop, and the UI says `may still be running` when Android keeps the process. Embedded sessions count elapsed wall time and persist it to the library when the player closes. During embedded play, Back pauses the core and opens **Resume / Controller mapping / Exit session**; mapping is stored per core in `astradeck_controls`, uses console-specific labels, and Exit writes SRAM before finishing. Quick Access > Input edits the same profiles without starting a game: it cycles installed cores, captures a key, resets that core's defaults, and persists immediately. PSX sessions switch the PCSX port to DualShock (`0x205`) so both sticks, L2/R2 and L3/R3 reach the game; BlastEm sessions publish `blastem_io_1 = gamepad6.1` and `blastem_io_2 = gamepad6.2` before `retro_load_game` so Genesis C and Z stay on the shoulders. Settings > Playback keeps the hand-off toggle, a manual close, and a **Force stop in Android settings** row that opens the emulator's App Info page. No root, Shizuku, or accessibility service. |
+| Play sessions and emulator close | Astra records the exact package it hands a game to. When the frontend returns, the hand-off is treated as ended and the duration is reported. With release enabled (default), `ActivityManager.killBackgroundProcesses` is called for that one emulator package; this is a background reclaim hint, not a force-stop, and the UI says `may still be running` when Android keeps the process. Embedded sessions count elapsed wall time and persist it to the library when the player closes. During embedded play, Back pauses the core and opens **Resume / Save states / Controller mapping / Restart from beginning / Exit session**; mapping is stored per core in `astradeck_controls`, uses console-specific labels, and Exit writes SRAM and the automatic resume point before finishing. Quick Access > **Lab** edits the same profiles without starting a game: it cycles installed cores, captures a key, resets that core's defaults, adjusts the stick deadzone, and persists immediately. PSX sessions switch the PCSX port to DualShock (`0x205`) so both sticks, L2/R2 and L3/R3 reach the game; BlastEm sessions publish `blastem_io_1 = gamepad6.1` and `blastem_io_2 = gamepad6.2` before `retro_load_game` so Genesis C and Z stay on the shoulders. Settings > Playback keeps the hand-off toggle, a manual close, and a **Force stop in Android settings** row that opens the emulator's App Info page. No root, Shizuku, or accessibility service. |
+| Save states and Instant Resume | Embedded save states live in app-private `files/savestates/<sha256(gameId)>.slot<N>.state` with metadata in `astradeck_savestates`; nothing is written to shared storage. Slot 0 is the automatic resume point written when an embedded session pauses, backgrounds, or exits; slots 1–4 are manual checkpoints. The pause menu's **Save states** timeline supports load, save/overwrite, update resume point, and delete confirmation. **RESUME** badges appear on game cards, the console carousel, Library wheel, and Game Detail when slot 0 matches the game's embedded core; Game Detail adds a **Saves** tab listing all five slots with READY / DIFFERENT CORE / EMPTY status and inline delete. States from another core stay visible but are marked **DIFFERENT CORE** and cannot be loaded. Deleting a state never touches SRAM or in-game saves. |
+| Controller Lab | Quick Access > **Lab** exposes **Controller Lab**: live input chips and stick/axis readouts fed only by real Android key/joystick events through `ControllerInputMonitor`, the reported pad name, mapped actions, and unmapped held keys, with **Clear live readout** and no simulated FPS, battery, or connection figures. The same tab keeps per-core button remapping (direct bind on focused rows, Back/Guide cancels capture, Reset defaults) and a persisted **Stick deadzone** (`stick_deadzone` in `astradeck_controls`, default 45%, steps 25/35/45/55/65%) that governs when the left stick counts as a D-pad direction in Astra's embedded player; the right stick stays analog. |
+| Ambient Artwork | Settings > Appearance > **Ambient Artwork** selects **Off / Subtle** (default) **/ Vivid** (`ambient_artwork` in `astradeck_ui`). The selected game's cached cover is decoded at 320 px, blurred, and composited under a palette scrim with a 560 ms crossfade on Home (console spotlight or shelves selection), Library wheel, and Game Detail; other tabs keep the pure theme backdrop. It only reuses covers already in app-private `files/boxart` — it never fetches from the backdrop — and games without a cached cover keep the theme backdrop; **Off** restores the pure theme backdrop. |
+| Smart Collections | Library's built-in collections row offers **Recently played**, **Resume ready** (matching auto slot-0 state), **Unplayed**, and **By platform** with live counts. Selecting a collection filters both wheel and grid and replaces the source chips; **By platform** adds platform chips that narrow the selected collection. Sort: Recent keeps a natural order, each collection has a tailored empty state and message, and **Reset filters** clears the query and collection together. |
 | Android device data | Real manufacturer, model, SoC, ABI, Android/API, RAM, storage, battery, charging, thermal status, network transport, and EGL/Vulkan readings. |
 | Downloads | Real HTTPS queue in app-private storage with HTTP Range resume, SHA-256 verification when an upstream digest exists, pause/resume/cancel, and a `dataSync` foreground service. Downloads > Emulators installs APKs, Drivers stages Turnip packs, Runtime stages Hangover payloads, and Cores builds signed core packs. |
 | Emulators | RetroArch, PPSSPP, Dolphin, and Azahar registry. Resolves official releases, downloads APKs, hands them to Android's package installer, opens the emulator, or hands a ROM to it. RetroArch core filenames come from a curated per-platform catalog and can be overridden per game; the core itself must already be installed in RetroArch. |
-| Themes and presentation | Six original shell themes (`astra`, `neostation`, `neoswitch`, `arcade`, `hanami`, `toon`) with palette and geometry tokens, persisted in `astradeck_ui`. Settings > Appearance also selects a global **Line** or **Cartoon** rendering of the original Astra icon set; cartoon keeps the same glyphs with thicker strokes and a soft shadow, along with the **Shelves** or **Console carousel** Home layout and a 24-hour / 12-hour clock. Interface scale persists as `ui_scale` from 75% to 120% (default 80%). The visible brand is **Astra** with a metallic rocket-A mark: the adaptive launcher icon uses the full artwork over solid `#111A29`, the in-app mark uses a 384 px center crop, and the monochrome A remains available for themed icons; the brand picker previews each mark live and keeps the package ID `com.astradeck`. A 30-second original Compose boot sequence flies a rocket through space, traces the Astra A, docks it, fills the mark, and ends on **READY**; it is skippable by tap or any key. Display filters are shell-only and never filter another app's emulator video. Home opens on the selected layout; LB/RB cycle destinations, Home returns to Home, and Back unwinds. The destination order is Home, Downloads, Theme Store, Settings, Library, Emulators, App Drawer, Network. There is no bottom navigation. |
+| Themes and presentation | Six original shell themes (`astra`, `neostation`, `neoswitch`, `arcade`, `hanami`, `toon`) with palette and geometry tokens, persisted in `astradeck_ui`. Settings > Appearance also selects a global **Line** or **Cartoon** rendering of the original Astra icon set; cartoon keeps the same glyphs with thicker strokes and a soft shadow, along with the **Shelves** or **Console carousel** Home layout, a 24-hour / 12-hour clock, and **Ambient Artwork**. Interface scale persists as `ui_scale` from 75% to 120% (default 80%). The visible brand is **Astra** with a programmatic star-A vector mark: two faceted blades, an angular crossbar, and a four-point star apex drawn live in Compose (theme palette aware) in the header badge and theme previews; the adaptive launcher icon keeps the metallic rocket-A artwork over solid `#111A29`, and the monochrome A remains available for themed icons. The brand picker previews each mark live and keeps the package ID `com.astradeck`. A 14-second original Compose boot sequence draws an observatory gate around the star-A emblem — rotating ticks and counter-rotating arcs, blades rising, the crossbar sweeping across, the star igniting with a shockwave, a light sheen, then the wordmark and **READY**; it is skippable by tap or any key. No video, raster logo, or third-party artwork is bundled. Display filters are shell-only and never filter another app's emulator video. Home opens on the selected layout; LB/RB cycle destinations, Home returns to Home, and Back unwinds. The destination order is Home, Downloads, Theme Store, Settings, Library, Emulators, App Drawer, Network. There is no bottom navigation. |
 | Drivers | Live Turnip catalog from `K11MCH1/AdrenoToolsDrivers`. Packs are verified, extracted, and kept in private staging. They are **not importable by other apps yet** and are never injected globally. |
 | Runtime | Live Hangover ARM64 payload metadata and downloads from `AndreRH/hangover`. Files are verified and kept in staging. There is no extraction, PRoot, or Wine execution. |
 | Network | WireGuard/SOCKS5/HTTP profile import and storage, per-game assignment, kill-switch preference, and DNS/TCP reachability tests. WireGuard private and preshared keys are discarded at import. No `VpnService`, no routing, no kill switch enforcement. |
-| Onboarding and Quick Access | Real hardware, library, emulator, runtime, and profile values. Runtime and routing limitations are stated explicitly; no fake FPS or tunnel status. |
+| Onboarding and Quick Access | Real hardware, library, emulator, runtime, and profile values. Runtime and routing limitations are stated explicitly; no fake FPS or tunnel status, and Controller Lab shows only live input events. |
 | Desktop companion | Settings and Logs pages use a real loopback ADB bridge. Dashboard, Library, Downloads, Runtime, Drivers, and Network are labelled UI prototypes backed by sample data; they show explicit empty states and disabled runtime/tunnel actions. The Tauri native window is unbuilt because Rust/MSVC is unavailable here. |
 | Progress and achievements | Per-game playtime accumulates for embedded sessions and observed external launches, and is shown on cards as `N min played · Last played …`. RetroAchievements uses the official web API with the user's username and web API key stored in app-private preferences. Astra caches the console game list (`API_GetGameList.php?i=<consoleId>&f=1`), matches cartridge ROMs locally by MD5 (stripping 512-byte copier headers; byte-swapping `.v64` and word-reversing `.n64` first), and batches progress through `API_GetUserProgress.php`. Cards show progress, mastery badges, and achievement counts without opening a browser. Disc and arcade hashing are not attempted yet. |
-| Build | Debug and signed release APKs build. 0.7.0 is `versionCode 10`, min SDK 31, target SDK 36. Two flavors share `com.astradeck`: **full** bundles the GPL-compatible cores, **libre** ships no core binaries and provisions them as signed core packs. |
-| Device verification | The signed 0.7.0 Full APK updated the 0.6.0 lineage on an AYN Odin 2 Portal with app data and the SD-card ROM grant intact. Boot, console carousel navigation, Mesen NES play, the pause menu, per-core mapping persistence, Reset defaults, Exit session, playtime persistence, and Paper Mario in Mupen64Plus-Next GLES3 were observed on-device. The Libre APK then replaced Full and downloaded, built, signed, and installed the Mesen-S and Mesen core packs; Mesen-S booted Mystic Quest Legend in-process, and both rows returned to **Installed**. On 2026-12-15 the rebuilt Full installed with the metallic rocket-A icon and the Switch-style App Drawer: the centered carousel, dimmed neighbors, hero title/metadata, A–Z jump strip, search, All/Games/Apps filters, and direct Chrome launch worked, while Library stayed at 1,164 titles and `Aniimo` returned zero results. Quick Access > Input showed Genesis and PlayStation labels, bound Genesis `A` to Button X, kept it across force-stop and reinstall, restored defaults, and cancelled capture with Back or Guide without closing the panel. Gunstar Heroes ran in bundled BlastEm with `gamepad6` options in logcat, and Vagrant Story ran in PCSX-ReARMed with port 0 set to DualShock `0x205`. Live RetroAchievements account verification is still pending, and this pass used injected key events rather than the physical pad. Box art matching, driver/runtime downloads, network probes, bridge install/push/uninstall, and a full physical-controller pass still need hardware verification. |
+| Build | Debug and signed release APKs build. 0.8.0 is `versionCode 11`, min SDK 31, target SDK 36; release builds are non-debuggable. Two flavors share `com.astradeck`: **full** bundles the GPL-compatible cores, **libre** ships no core binaries and provisions them as signed core packs. |
+| Device verification | The signed 0.8.0 Full release (`versionCode 11`, non-debuggable) installed over the signed 0.7.0 lineage on an AYN Odin 2 Portal with app data, the 1,164-title library, and save states intact. Cold start rendered the 14-second observatory-gate star-A boot sequence (skipped by a key press) and the new vector badge; Library showed the Smart Collections row; Game Detail showed the RESUME badge and ambient wash; Resume loaded the 35,840-byte automatic slot-0 state into Mesen; the pause menu opened Save states / Controller mapping / Restart from beginning / Exit session; the auto resume point survived a device reboot; Exit session returned to Game Detail with **15 min played · Last played Just now**; Quick Access > Lab rendered the live Controller Lab; and no app `FATAL EXCEPTION` or ANR was recorded. The development pass additionally exercised the Save State Timeline and Saves tab, Controller Lab direct bind/reset/deadzone persistence, Ambient Artwork levels and crossfade, and Smart Collections filters, counts, empty states, Reset filters, and D-pad focus. The pass used injected key events and touch taps rather than the physical pad. |
 
-See [docs/11-implementation-status.md](docs/11-implementation-status.md) for the exact sources, boundaries, and bridge API, and [docs/verification/2026-12-15-device.md](docs/verification/2026-12-15-device.md) for the latest hardware log.
+See [docs/11-implementation-status.md](docs/11-implementation-status.md) for the exact sources, boundaries, and bridge API, and [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md) for the latest hardware log.
 
 ### Trying the Android app
 
@@ -147,7 +179,7 @@ The app requests notification permission when downloads start and sends the user
 | Start | Open the current destination's menu |
 | Touch | Tap any target; scroll shelves and lists by dragging |
 
-First launch runs an 8-step onboarding overlay; **Skip setup** is always available, and **Settings > Developer > Replay onboarding** runs it again. Destinations are Home, Downloads, Theme Store, Settings, Library, Emulators, App Drawer, and Network, reached with LB/RB or Quick Access > Nav; there is no bottom navigation. The 30-second boot sequence is skippable by tap or key. Box art is opt-in: fetch one cover from a ROM's detail page, or all missing covers from **Settings > Storage**. Emulator hand-off release is in **Settings > Playback**.
+First launch runs an 8-step onboarding overlay; **Skip setup** is always available, and **Settings > Developer > Replay onboarding** runs it again. Destinations are Home, Downloads, Theme Store, Settings, Library, Emulators, App Drawer, and Network, reached with LB/RB or Quick Access > Nav; there is no bottom navigation. The 14-second boot sequence is skippable by tap or key. Box art is opt-in: fetch one cover from a ROM's detail page, or all missing covers from **Settings > Storage**. Emulator hand-off release is in **Settings > Playback**; Ambient Artwork is in **Settings > Appearance**.
 
 ### Trying the desktop companion
 
@@ -186,7 +218,7 @@ cd AstraDeck/android
 .\gradlew.bat :app:assembleFullRelease :app:assembleLibreRelease
 ```
 
-Outputs: `app/build/outputs/apk/full/release/app-full-release.apk` (bundled cores) and `app/build/outputs/apk/libre/release/app-libre-release.apk` (blob-free for F-Droid) — both v3-signed, min SDK 31, target SDK 36. The current artifacts are version `0.7.0` (`versionCode 10`); sizes and checksums are recorded in [docs/11-implementation-status.md](docs/11-implementation-status.md).
+Outputs: `app/build/outputs/apk/full/release/app-full-release.apk` (bundled cores) and `app/build/outputs/apk/libre/release/app-libre-release.apk` (blob-free for F-Droid) — both v3-signed, non-debuggable, min SDK 31, target SDK 36. The current artifacts are version `0.8.0` (`versionCode 11`); sizes and checksums are recorded in [docs/11-implementation-status.md](docs/11-implementation-status.md).
 
 **Back up the keystore and `keystore.properties` securely and never commit them.** Every future update must be signed with the same key; losing it prevents upgrading installed copies.
 
@@ -287,8 +319,10 @@ flowchart LR
 | [docs/09-testing.md](docs/09-testing.md) | Device matrix, test levels, benchmarks, CI, compatibility database |
 | [docs/10-risks.md](docs/10-risks.md) | Risk register and mitigations |
 | [docs/11-implementation-status.md](docs/11-implementation-status.md) | Verified download sources, real/stub boundaries, bridge API, release artifact |
+| [docs/12-dual-screen.md](docs/12-dual-screen.md) | Dual-screen companion design and verification contract (documented, not implemented in 0.8.0) |
 | [docs/libretro-cores.md](docs/libretro-cores.md) | Bundled/downloaded core licenses, files, and upstream source |
-| [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/verification/2026-12-20-device.md](docs/verification/2026-12-20-device.md) | Latest on-device verification record (0.8.0) |
+| [docs/adr/](docs/adr/) | Architecture decision records (including ADR-0007 dual-screen direction) |
 
 ## 7. Feasibility warning
 

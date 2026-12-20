@@ -28,6 +28,8 @@ internal object NativeCore {
     external fun setPaused(handle: Long, paused: Boolean)
     external fun fps(handle: Long): Float
     external fun saveRam(handle: Long): Boolean
+    external fun saveState(handle: Long, path: String): Boolean
+    external fun loadState(handle: Long, path: String): Boolean
     external fun reset(handle: Long)
     external fun shutdownRequested(handle: Long): Boolean
     external fun destroy(handle: Long)

@@ -25,19 +25,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,45 +44,38 @@ import com.astradeck.ui.theme.DeckTypography
 import com.astradeck.ui.theme.LocalDeckPalette
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Original cold-start animation. A small vector rocket crosses a starfield,
- * draws the Astra "A" with a glowing trail, docks on the star point, and lets
- * the filled mark and wordmark bloom before the shell loads in.
+ * Original cold-start sequence for 0.8. An observatory gate draws itself in
+ * around Astra's star-A emblem: the two blades rise from their base, the
+ * crossbar sweeps across, the star ignites at the apex, and a light sheen
+ * passes over the finished mark before the wordmark settles.
  *
- * Everything is drawn live in Compose: no video, font, or third-party artwork
- * is bundled. The full sequence runs about 30 seconds and is skippable at any
- * moment with a tap or any key.
+ * Everything is drawn live in Compose from the shared vector mark geometry:
+ * no video, font, or third-party artwork is bundled. The sequence runs about
+ * 14 seconds and is skippable at any moment with a tap or any key.
  */
-private const val BOOT_DURATION_MS = 30_000
+private const val BOOT_DURATION_MS = 14_000
 
 // Timeline, in normalized progress units.
-private const val APPROACH_START = 0.03f
-private const val APPROACH_END = 0.27f
-private const val LEFT_START = 0.29f
-private const val LEFT_END = 0.385f
-private const val BANK_END = 0.425f
-private const val RIGHT_END = 0.525f
-private const val LIFT_END = 0.575f
-private const val CROSS_END = 0.645f
-private const val DOCK_END = 0.70f
-private const val FILL_START = 0.66f
-private const val FILL_END = 0.745f
-private const val WORD_START = 0.72f
-private const val WORD_END = 0.85f
+private const val GATE_START = 0.02f
+private const val GATE_END = 0.16f
+private const val BLADE_LEFT_START = 0.10f
+private const val BLADE_LEFT_END = 0.28f
+private const val BLADE_RIGHT_START = 0.18f
+private const val BLADE_RIGHT_END = 0.36f
+private const val CROSS_START = 0.34f
+private const val CROSS_END = 0.44f
+private const val SPARK_START = 0.42f
+private const val SPARK_END = 0.54f
+private const val SHEEN_START = 0.56f
+private const val SHEEN_END = 0.70f
+private const val WORD_START = 0.60f
+private const val WORD_END = 0.76f
 private const val READY_AT = 0.94f
-
-// The pen path, in the same 108 x 108 mark space used by the icon art.
-private val TRACE_START = Offset(46f, 84f)
-private val A_APEX = Offset(54f, 23f)
-private val TRACE_RIGHT_END = Offset(62f, 84f)
-private val CROSS_START = Offset(66f, 66f)
-private val CROSS_TARGET = Offset(42f, 66f)
-private val STAR_POINT = Offset(54f, 12f)
 
 @Composable
 fun BootAnimation(
@@ -116,8 +104,8 @@ fun BootAnimation(
 
     val t = progress.value
     val wordReveal = smoothstep(WORD_START, WORD_END, t)
-    val subtitleReveal = smoothstep(WORD_START + 0.06f, WORD_END + 0.04f, t)
-    val hintReveal = smoothstep(0.06f, 0.16f, t)
+    val subtitleReveal = smoothstep(WORD_START + 0.05f, WORD_END + 0.04f, t)
+    val hintReveal = smoothstep(0.05f, 0.14f, t)
 
     BoxWithConstraints(
         modifier = modifier
@@ -134,8 +122,8 @@ fun BootAnimation(
                 )
             },
     ) {
-        val artSize = (maxHeight * 0.34f).coerceIn(150.dp, 280.dp)
-        val markCenterY = maxHeight * 0.44f
+        val artSize = (maxHeight * 0.32f).coerceIn(140.dp, 264.dp)
+        val markCenterY = maxHeight * 0.42f
 
         Canvas(Modifier.fillMaxSize()) {
             drawBootScene(t, stars, palette, artSize, markCenterY)
@@ -144,7 +132,7 @@ fun BootAnimation(
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = markCenterY + artSize / 2 + 8.dp),
+                .padding(top = markCenterY + artSize * 0.74f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -152,8 +140,8 @@ fun BootAnimation(
                 color = palette.textPrimary.copy(alpha = wordReveal),
                 style = DeckTypography.headlineMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 25.sp,
-                    letterSpacing = (9f - 4f * wordReveal).sp,
+                    fontSize = 26.sp,
+                    letterSpacing = (11f - 4f * wordReveal).sp,
                 ),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.graphicsLayer {
@@ -249,12 +237,12 @@ private data class BootStar(
 
 private fun bootStars(): List<BootStar> {
     val random = Random(29)
-    return List(72) {
+    return List(84) {
         BootStar(
             x = random.nextFloat(),
             y = random.nextFloat(),
-            radius = 0.7f + random.nextFloat() * 1.5f,
-            speed = 0.4f + random.nextFloat() * 0.9f,
+            radius = 0.6f + random.nextFloat() * 1.5f,
+            speed = 0.35f + random.nextFloat() * 0.85f,
             phase = random.nextFloat() * (PI.toFloat() * 2f),
         )
     }
@@ -274,43 +262,10 @@ private fun phase(value: Float, start: Float, end: Float): Float =
 
 private fun easeInOut(p: Float): Float = p * p * (3f - 2f * p)
 
-private fun cubicPoint(
-    p0: Offset,
-    p1: Offset,
-    p2: Offset,
-    p3: Offset,
-    u: Float,
-): Offset {
-    val v = 1f - u
-    val a = v * v * v
-    val b = 3f * v * v * u
-    val c = 3f * v * u * u
-    val d = u * u * u
-    return Offset(
-        a * p0.x + b * p1.x + c * p2.x + d * p3.x,
-        a * p0.y + b * p1.y + c * p2.y + d * p3.y,
-    )
+private fun easeOutCubic(p: Float): Float {
+    val inv = 1f - p.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
 }
-
-private fun cubicTangent(
-    p0: Offset,
-    p1: Offset,
-    p2: Offset,
-    p3: Offset,
-    u: Float,
-): Offset {
-    val v = 1f - u
-    val a = 3f * v * v
-    val b = 6f * v * u
-    val c = 3f * u * u
-    return Offset(
-        a * (p1.x - p0.x) + b * (p2.x - p1.x) + c * (p3.x - p2.x),
-        a * (p1.y - p0.y) + b * (p2.y - p1.y) + c * (p3.y - p2.y),
-    )
-}
-
-private fun angleOf(vector: Offset): Float =
-    atan2(vector.y, vector.x) * 180f / PI.toFloat()
 
 private fun DrawScope.drawBootScene(
     t: Float,
@@ -319,79 +274,81 @@ private fun DrawScope.drawBootScene(
     artSize: Dp,
     markCenterY: Dp,
 ) {
-    val pulse = wave(t * 3.2f)
+    val appear = smoothstep(0f, 0.07f, t)
+    val pulse = wave(t * 2.6f)
     drawRect(palette.background)
-    drawRect(
-        Brush.radialGradient(
-            colors = listOf(palette.accentDeep.copy(alpha = 0.20f), Color.Transparent),
-            center = Offset(size.width * 0.22f, size.height * 0.18f),
-            radius = size.width * 0.60f,
-        ),
-    )
-    drawRect(
-        Brush.radialGradient(
-            colors = listOf(palette.secondary.copy(alpha = 0.12f), Color.Transparent),
-            center = Offset(size.width * 0.84f, size.height * 0.86f),
-            radius = size.width * 0.56f,
-        ),
-    )
 
-    // A quiet moon in the upper-right corner gives the starfield depth.
-    val moon = Offset(size.width * 0.86f, size.height * 0.17f)
-    val moonRadius = size.minDimension * 0.055f
-    drawCircle(
-        brush = Brush.radialGradient(
+    // Deep-sky gradient: a faint accent tint at the top fades into near-black.
+    drawRect(
+        Brush.verticalGradient(
             colors = listOf(
-                palette.textPrimary.copy(alpha = 0.10f),
-                palette.textPrimary.copy(alpha = 0.02f),
+                lerp(palette.background, palette.accentDeep, 0.26f * appear),
+                palette.background,
+                lerp(palette.background, Color.Black, 0.32f * appear),
             ),
-            center = moon,
-            radius = moonRadius,
         ),
-        radius = moonRadius,
-        center = moon,
     )
-    rotate(-16f, moon) {
-        scale(1f, 0.34f, moon) {
-            drawCircle(
-                color = palette.textPrimary.copy(alpha = 0.10f),
-                radius = moonRadius * 1.65f,
-                center = moon,
-                style = Stroke(width = 1.2f),
-            )
-        }
-    }
+    drawRect(
+        Brush.radialGradient(
+            colors = listOf(palette.accentDeep.copy(alpha = 0.26f * appear), Color.Transparent),
+            center = Offset(size.width * 0.20f, size.height * 0.16f),
+            radius = size.width * 0.58f,
+        ),
+    )
+    drawRect(
+        Brush.radialGradient(
+            colors = listOf(palette.secondary.copy(alpha = 0.14f * appear), Color.Transparent),
+            center = Offset(size.width * 0.86f, size.height * 0.82f),
+            radius = size.width * 0.54f,
+        ),
+    )
+    drawRect(
+        Brush.radialGradient(
+            colors = listOf(palette.accent.copy(alpha = 0.10f * appear), Color.Transparent),
+            center = Offset(size.width * 0.50f, markCenterY.toPx()),
+            radius = size.width * 0.40f,
+        ),
+    )
 
-    val warp = (1f - smoothstep(0.10f, 0.30f, t)) * smoothstep(0.01f, 0.07f, t)
+    // Drifting starfield with sparse cross glints on the brightest stars.
     stars.forEach { star ->
-        val twinkle = 0.35f + 0.65f * wave(t * 2.2f + star.phase)
-        val drift = t * 46f * star.speed
+        val twinkle = 0.35f + 0.65f * wave(t * 2.0f + star.phase)
+        val drift = t * 52f * star.speed
         val rawY = size.height * star.y - drift
         val y = ((rawY % size.height) + size.height) % size.height
         val x = size.width * star.x
-        val color = palette.textPrimary.copy(alpha = 0.05f + 0.15f * twinkle)
-        drawCircle(color, star.radius, Offset(x, y))
+        val alpha = (0.06f + 0.16f * twinkle) * appear
+        drawCircle(palette.textPrimary.copy(alpha = alpha), star.radius, Offset(x, y))
         if (star.radius > 1.7f) {
+            val glint = 3f + 2.6f * twinkle
             drawLine(
-                color = palette.accent.copy(alpha = 0.07f * twinkle),
-                start = Offset(x, y),
-                end = Offset(x, y + 12f * star.speed * t),
+                color = palette.textPrimary.copy(alpha = alpha * 0.55f),
+                start = Offset(x - glint, y),
+                end = Offset(x + glint, y),
                 strokeWidth = 1f,
             )
-        }
-        if (warp > 0.02f) {
-            val streak = (8f + 46f * warp) * star.speed
             drawLine(
-                color = palette.textPrimary.copy(alpha = 0.16f * warp * twinkle),
-                start = Offset(x, y),
-                end = Offset(x + streak * 0.30f, y + streak),
+                color = palette.textPrimary.copy(alpha = alpha * 0.55f),
+                start = Offset(x, y - glint),
+                end = Offset(x, y + glint),
                 strokeWidth = 1f,
             )
         }
     }
 
+    // Soft horizon glow at the bottom keeps the footer grounded.
+    drawRect(
+        Brush.verticalGradient(
+            colors = listOf(Color.Transparent, palette.accentDeep.copy(alpha = 0.20f * appear)),
+            startY = size.height * 0.74f,
+            endY = size.height,
+        ),
+        topLeft = Offset(0f, size.height * 0.74f),
+        size = Size(size.width, size.height * 0.26f),
+    )
+
+    // Fine scanlines and a vignette, matching the shell's glass texture.
     var lineY = 0f
-    val lineStep = 6f
     while (lineY < size.height) {
         drawLine(
             color = palette.textPrimary.copy(alpha = 0.012f),
@@ -399,12 +356,11 @@ private fun DrawScope.drawBootScene(
             end = Offset(size.width, lineY),
             strokeWidth = 1f,
         )
-        lineY += lineStep
+        lineY += 6f
     }
-
     drawRect(
         Brush.radialGradient(
-            colors = listOf(Color.Transparent, palette.background.copy(alpha = 0.55f)),
+            colors = listOf(Color.Transparent, palette.background.copy(alpha = 0.58f)),
             center = Offset(size.width / 2f, size.height / 2f),
             radius = size.maxDimension * 0.68f,
         ),
@@ -412,467 +368,104 @@ private fun DrawScope.drawBootScene(
 
     val markPx = artSize.toPx()
     val center = Offset(size.width / 2f, markCenterY.toPx())
-    val unit = markPx / 108f
+    val unit = markPx / ASTRA_MARK_SPACE
     val origin = Offset(center.x - 54f * unit, center.y - 54f * unit)
 
-    fun toScreen(local: Offset): Offset =
-        Offset(origin.x + local.x * unit, origin.y + local.y * unit)
-
-    val leftPath = Path().apply {
-        moveTo(TRACE_START.x, TRACE_START.y)
-        lineTo(A_APEX.x, A_APEX.y)
+    // Observatory gate: hairline ring, inward ticks, and two counter-rotating arcs.
+    val gate = smoothstep(GATE_START, GATE_END, t)
+    if (gate > 0f) {
+        val ringRadius = markPx * 0.60f
+        drawCircle(
+            color = palette.strokeMedium.copy(alpha = 0.45f * gate),
+            radius = ringRadius,
+            center = center,
+            style = Stroke(width = 1.2f),
+        )
+        val tickRotation = t * 18f
+        val tickCount = 72
+        for (index in 0 until tickCount) {
+            val angle = (index * (360f / tickCount) + tickRotation) * PI / 180.0
+            val major = index % 6 == 0
+            val outer = ringRadius
+            val inner = ringRadius - (if (major) 0.052f else 0.028f) * markPx
+            val cosA = cos(angle).toFloat()
+            val sinA = sin(angle).toFloat()
+            drawLine(
+                color = if (major) {
+                    palette.accent.copy(alpha = 0.72f * gate)
+                } else {
+                    palette.strokeMedium.copy(alpha = 0.46f * gate)
+                },
+                start = Offset(center.x + inner * cosA, center.y + inner * sinA),
+                end = Offset(center.x + outer * cosA, center.y + outer * sinA),
+                strokeWidth = if (major) 1.4f else 1f,
+            )
+        }
+        val arcRadius = markPx * 0.66f
+        val arcRotation = -t * 34f
+        drawArc(
+            color = palette.accent.copy(alpha = 0.60f * gate),
+            startAngle = arcRotation,
+            sweepAngle = 52f,
+            useCenter = false,
+            topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+            size = Size(arcRadius * 2f, arcRadius * 2f),
+            style = Stroke(width = 2f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
+        drawArc(
+            color = palette.secondary.copy(alpha = 0.48f * gate),
+            startAngle = arcRotation + 180f,
+            sweepAngle = 34f,
+            useCenter = false,
+            topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
+            size = Size(arcRadius * 2f, arcRadius * 2f),
+            style = Stroke(width = 1.6f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
+        val arcEnd = ((arcRotation + 52f) * PI / 180.0)
+        val dot = Offset(
+            center.x + arcRadius * cos(arcEnd).toFloat(),
+            center.y + arcRadius * sin(arcEnd).toFloat(),
+        )
+        drawCircle(palette.accentBright.copy(alpha = 0.22f * gate), markPx * 0.016f, dot)
+        drawCircle(palette.accentBright.copy(alpha = 0.92f * gate), markPx * 0.006f, dot)
     }
-    val rightPath = Path().apply {
-        moveTo(A_APEX.x, A_APEX.y)
-        lineTo(TRACE_RIGHT_END.x, TRACE_RIGHT_END.y)
+
+    // Ignition shockwave expands from the star the moment it lights up.
+    val shock = phase(t, SPARK_START, SPARK_START + 0.10f)
+    if (t >= SPARK_START && shock < 1f) {
+        val starScreen = Offset(
+            origin.x + ASTRA_STAR_CENTER.x * unit,
+            origin.y + ASTRA_STAR_CENTER.y * unit,
+        )
+        val radius = (0.10f + 0.62f * easeOutCubic(shock)) * markPx
+        drawCircle(
+            color = palette.accentBright.copy(alpha = 0.50f * (1f - shock) * (1f - shock)),
+            radius = radius,
+            center = starScreen,
+            style = Stroke(width = 1.6f),
+        )
     }
-    val crossPath = Path().apply {
-        moveTo(CROSS_START.x, CROSS_START.y)
-        lineTo(CROSS_TARGET.x, CROSS_TARGET.y)
-    }
 
-    val leftMeasure = PathMeasure().apply { setPath(leftPath, false) }
-    val rightMeasure = PathMeasure().apply { setPath(rightPath, false) }
-    val crossMeasure = PathMeasure().apply { setPath(crossPath, false) }
-
-    val leftProgress = phase(t, LEFT_START, LEFT_END)
-    val rightProgress = phase(t, BANK_END, RIGHT_END)
-    val crossProgress = phase(t, LIFT_END, CROSS_END)
-
-    val trailAlpha = 1f - 0.78f * smoothstep(FILL_START, FILL_END + 0.02f, t)
+    // Staged assembly of the vector mark.
+    val bladeLeft = easeInOut(phase(t, BLADE_LEFT_START, BLADE_LEFT_END))
+    val bladeRight = easeInOut(phase(t, BLADE_RIGHT_START, BLADE_RIGHT_END))
+    val crossbar = easeInOut(phase(t, CROSS_START, CROSS_END))
+    val spark = easeOutCubic(phase(t, SPARK_START, SPARK_END))
+    val sheen = if (t in SHEEN_START..SHEEN_END) phase(t, SHEEN_START, SHEEN_END) else -1f
+    val assembled = smoothstep(BLADE_LEFT_START, SPARK_END, t)
     withTransform({
         translate(origin.x, origin.y)
         scale(unit, unit, Offset.Zero)
     }) {
-        drawTrace(leftPath, leftMeasure, leftProgress, palette, trailAlpha)
-        drawTrace(rightPath, rightMeasure, rightProgress, palette, trailAlpha)
-        drawTrace(crossPath, crossMeasure, crossProgress, palette, trailAlpha)
-    }
-
-    // Rocket flight. Positions are computed in screen space so the ship can
-    // leave the mark area during its approach and victory loop.
-    var rocketPos = Offset.Zero
-    var rocketAngle = 0f
-    var rocketAlpha = 0f
-    when {
-        t >= APPROACH_START && t < APPROACH_END -> {
-            val f = easeInOut(phase(t, APPROACH_START, APPROACH_END))
-            val p0 = Offset(-0.10f * size.width, size.height * 0.60f)
-            val p1 = Offset(size.width * 0.22f, size.height * 0.78f)
-            val p2 = Offset(size.width * 0.48f, size.height * 0.63f)
-            val p3 = toScreen(TRACE_START)
-            rocketPos = cubicPoint(p0, p1, p2, p3, f)
-            rocketAngle = angleOf(cubicTangent(p0, p1, p2, p3, f))
-            rocketAlpha = smoothstep(APPROACH_START, APPROACH_START + 0.012f, t)
-        }
-
-        t >= LEFT_START && t < LEFT_END -> {
-            val f = phase(t, LEFT_START, LEFT_END)
-            val distance = leftMeasure.length * f
-            rocketPos = toScreen(leftMeasure.getPosition(distance))
-            rocketAngle = angleOf(leftMeasure.getTangent(distance))
-            rocketAlpha = 1f
-        }
-
-        t >= LEFT_END && t < BANK_END -> {
-            val f = easeInOut(phase(t, LEFT_END, BANK_END))
-            rocketPos = toScreen(A_APEX)
-            rocketAngle = -82.5f + f * 165f
-            rocketAlpha = 1f
-        }
-
-        t >= BANK_END && t < RIGHT_END -> {
-            val f = phase(t, BANK_END, RIGHT_END)
-            val distance = rightMeasure.length * f
-            rocketPos = toScreen(rightMeasure.getPosition(distance))
-            rocketAngle = angleOf(rightMeasure.getTangent(distance))
-            rocketAlpha = 1f
-        }
-
-        t >= RIGHT_END && t < LIFT_END -> {
-            // A cubic dip below the A that swings around to the crossbar.
-            val f = easeInOut(phase(t, RIGHT_END, LIFT_END))
-            val p0 = toScreen(TRACE_RIGHT_END)
-            val p1 = toScreen(Offset(63f, 105f))
-            val p2 = toScreen(Offset(82f, 66f))
-            val p3 = toScreen(CROSS_START)
-            rocketPos = cubicPoint(p0, p1, p2, p3, f)
-            rocketAngle = angleOf(cubicTangent(p0, p1, p2, p3, f))
-            rocketAlpha = 1f
-        }
-
-        t >= LIFT_END && t < CROSS_END -> {
-            val f = phase(t, LIFT_END, CROSS_END)
-            val distance = crossMeasure.length * f
-            rocketPos = toScreen(crossMeasure.getPosition(distance))
-            rocketAngle = angleOf(crossMeasure.getTangent(distance))
-            rocketAlpha = 1f
-        }
-
-        t >= CROSS_END && t < DOCK_END -> {
-            val f = easeInOut(phase(t, CROSS_END, DOCK_END))
-            val p0 = toScreen(CROSS_TARGET)
-            val p1 = toScreen(Offset(30f, 64f))
-            val p2 = toScreen(Offset(54f, 28f))
-            val p3 = toScreen(STAR_POINT)
-            rocketPos = cubicPoint(p0, p1, p2, p3, f)
-            rocketAngle = angleOf(cubicTangent(p0, p1, p2, p3, f))
-            rocketAlpha = 1f - smoothstep(DOCK_END - 0.02f, DOCK_END, t)
-        }
-    }
-
-    val reveal = smoothstep(FILL_START, FILL_END, t)
-    if (reveal > 0f) {
-        val spark = smoothstep(DOCK_END - 0.012f, DOCK_END + 0.03f, t)
-        val bracket = smoothstep(WORD_START - 0.02f, WORD_START + 0.06f, t)
-        withTransform({
-            translate(origin.x, origin.y)
-            scale(unit, unit, Offset.Zero)
-        }) {
-            drawMarkBody(t, reveal, spark, bracket, pulse, palette)
-        }
-    }
-
-    if (rocketAlpha > 0f) {
-        drawRocket(rocketPos, rocketAngle, unit, t, rocketAlpha, palette)
-    }
-}
-
-private fun DrawScope.drawTrace(
-    path: Path,
-    measure: PathMeasure,
-    progress: Float,
-    palette: DeckPalette,
-    alpha: Float,
-) {
-    if (progress <= 0f || alpha <= 0f) return
-    val length = measure.length
-    if (length <= 0f) return
-    val segment = Path()
-    measure.getSegment(0f, length * progress.coerceIn(0f, 1f), segment, true)
-    drawPath(
-        path = segment,
-        color = palette.accentDeep.copy(alpha = 0.35f * alpha),
-        style = Stroke(width = 5.6f, cap = StrokeCap.Round),
-    )
-    drawPath(
-        path = segment,
-        color = palette.accent.copy(alpha = 0.75f * alpha),
-        style = Stroke(width = 2.2f, cap = StrokeCap.Round),
-    )
-    drawPath(
-        path = segment,
-        color = palette.textPrimary.copy(alpha = 0.85f * alpha),
-        style = Stroke(width = 0.8f, cap = StrokeCap.Round),
-    )
-}
-
-private fun DrawScope.drawRocket(
-    center: Offset,
-    angleDeg: Float,
-    unit: Float,
-    t: Float,
-    alpha: Float,
-    palette: DeckPalette,
-) {
-    val flicker = 0.65f + 0.35f * wave(t * 60f)
-    val scaleFactor = unit * 1.35f
-    withTransform({
-        translate(center.x, center.y)
-        rotate(angleDeg, Offset.Zero)
-        scale(scaleFactor, scaleFactor, Offset.Zero)
-    }) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    palette.accentBright.copy(alpha = 0.55f * alpha),
-                    Color.Transparent,
-                ),
-                center = Offset(-10f, 0f),
-                radius = 16f,
-            ),
-            radius = 16f,
-            center = Offset(-10f, 0f),
-        )
-
-        val flameLength = 11f + 8f * flicker
-        val flame = Path().apply {
-            moveTo(-7f, -3.2f)
-            quadraticTo(-7f - flameLength * 0.5f, -2.4f, -7f - flameLength, 0f)
-            quadraticTo(-7f - flameLength * 0.5f, 2.4f, -7f, 3.2f)
-            close()
-        }
-        drawPath(flame, Color(0xFFFF8A3D).copy(alpha = 0.85f * alpha))
-        val innerFlame = Path().apply {
-            moveTo(-7f, -1.8f)
-            lineTo(-7f - flameLength * 0.62f, 0f)
-            lineTo(-7f, 1.8f)
-            close()
-        }
-        drawPath(innerFlame, Color(0xFFFFE7A8).copy(alpha = 0.9f * alpha))
-
-        val fins = Path().apply {
-            moveTo(-3.2f, -5.4f)
-            lineTo(-10f, -10.2f)
-            lineTo(-8.6f, -4.2f)
-            close()
-            moveTo(-3.2f, 5.4f)
-            lineTo(-10f, 10.2f)
-            lineTo(-8.6f, 4.2f)
-            close()
-        }
-        drawPath(fins, palette.secondary.copy(alpha = 0.9f * alpha))
-
-        val body = Path().apply {
-            moveTo(14.5f, 0f)
-            cubicTo(10f, -5.2f, 3f, -6.2f, -7f, -5.6f)
-            lineTo(-7f, 5.6f)
-            cubicTo(3f, 6.2f, 10f, 5.2f, 14.5f, 0f)
-            close()
-        }
-        drawPath(
-            path = body,
-            brush = Brush.linearGradient(
-                colors = listOf(palette.textPrimary, palette.accent),
-                start = Offset(14f, 0f),
-                end = Offset(-7f, 0f),
-            ),
-        )
-        val nose = Path().apply {
-            moveTo(14.5f, 0f)
-            cubicTo(11.5f, -3.4f, 8f, -4.6f, 5.4f, -5f)
-            lineTo(5.4f, 5f)
-            cubicTo(8f, 4.6f, 11.5f, 3.4f, 14.5f, 0f)
-            close()
-        }
-        drawPath(nose, palette.accentBright.copy(alpha = 0.9f * alpha))
-
-        drawCircle(
-            color = palette.background.copy(alpha = 0.95f * alpha),
-            radius = 2.7f,
-            center = Offset(2.2f, 0f),
-        )
-        drawCircle(
-            color = palette.accentBright.copy(alpha = alpha),
-            radius = 1.5f,
-            center = Offset(2.2f, 0f),
+        drawAstraEmblem(
+            palette = palette,
+            bladeLeft = bladeLeft,
+            bladeRight = bladeRight,
+            crossbar = crossbar,
+            spark = if (t < SPARK_START) 0f else spark,
+            sheen = sheen,
+            glow = assembled,
+            pulse = pulse,
         )
     }
-}
-
-private fun DrawScope.drawMarkBody(
-    t: Float,
-    reveal: Float,
-    spark: Float,
-    bracket: Float,
-    pulse: Float,
-    palette: DeckPalette,
-) {
-    val leftLeg = Path().apply {
-        moveTo(54f, 22f)
-        lineTo(40f, 86f)
-        lineTo(52f, 86f)
-        lineTo(57f, 58f)
-        close()
-    }
-    val rightLeg = Path().apply {
-        moveTo(54f, 22f)
-        lineTo(68f, 86f)
-        lineTo(56f, 86f)
-        lineTo(51f, 58f)
-        close()
-    }
-    val crossbar = Path().apply {
-        moveTo(43f, 62f)
-        lineTo(65f, 62f)
-        lineTo(68f, 70f)
-        lineTo(40f, 70f)
-        close()
-    }
-
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                palette.accent.copy(alpha = 0.20f + 0.10f * pulse),
-                Color.Transparent,
-            ),
-            center = Offset(54f, 52f),
-            radius = 62f,
-        ),
-        radius = 62f,
-        center = Offset(54f, 52f),
-    )
-
-    drawOrbit(
-        tilt = -18f,
-        squash = 0.30f,
-        start = -70f + t * 200f,
-        sweep = 64f,
-        color = palette.accent,
-        alpha = 0.55f,
-        dot = palette.accentBright,
-    )
-    drawOrbit(
-        tilt = 34f,
-        squash = 0.21f,
-        start = 24f - t * 150f,
-        sweep = 40f,
-        color = palette.secondary,
-        alpha = 0.38f,
-        dot = palette.secondary,
-    )
-
-    clipRect(0f, 0f, 108f, 108f * reveal) {
-        drawPath(
-            path = leftLeg,
-            brush = Brush.linearGradient(
-                colors = listOf(palette.accentBright, palette.accentDeep),
-                start = Offset(54f, 22f),
-                end = Offset(40f, 86f),
-            ),
-        )
-        drawPath(
-            path = rightLeg,
-            brush = Brush.linearGradient(
-                colors = listOf(palette.accentBright, palette.secondary),
-                start = Offset(54f, 22f),
-                end = Offset(68f, 86f),
-            ),
-        )
-        drawPath(
-            path = crossbar,
-            brush = Brush.linearGradient(
-                colors = listOf(palette.secondary, palette.accentBright),
-                start = Offset(40f, 66f),
-                end = Offset(68f, 66f),
-            ),
-        )
-    }
-
-    if (spark > 0f) {
-        drawCircle(
-            color = palette.textPrimary.copy(alpha = 0.92f * spark),
-            radius = 3.2f,
-            center = STAR_POINT,
-        )
-        drawCircle(
-            color = palette.accentBright.copy(alpha = 0.28f * spark),
-            radius = 7.5f + 2f * pulse,
-            center = STAR_POINT,
-        )
-        val reach = 9.5f * spark
-        drawLine(
-            color = palette.textPrimary.copy(alpha = 0.55f * spark),
-            start = Offset(STAR_POINT.x, STAR_POINT.y - reach),
-            end = Offset(STAR_POINT.x, STAR_POINT.y + reach),
-            strokeWidth = 1f,
-        )
-        drawLine(
-            color = palette.textPrimary.copy(alpha = 0.55f * spark),
-            start = Offset(STAR_POINT.x - reach, STAR_POINT.y),
-            end = Offset(STAR_POINT.x + reach, STAR_POINT.y),
-            strokeWidth = 1f,
-        )
-        val ring = phase(t, DOCK_END, DOCK_END + 0.055f)
-        if (ring > 0f && ring < 1f) {
-            drawCircle(
-                color = palette.accentBright.copy(alpha = (1f - ring) * 0.55f),
-                radius = 4f + 24f * ring,
-                center = STAR_POINT,
-                style = Stroke(width = 1.2f),
-            )
-        }
-    }
-
-    val sweep = smoothstep(FILL_END - 0.02f, FILL_END + 0.035f, t)
-    if (sweep > 0f && sweep < 1f) {
-        val sweepX = -42f + 192f * sweep
-        val band = Brush.horizontalGradient(
-            colors = listOf(
-                Color.Transparent,
-                Color.White.copy(alpha = 0.0f),
-                Color.White.copy(alpha = 0.46f),
-                Color.Transparent,
-            ),
-            startX = sweepX - 36f,
-            endX = sweepX + 36f,
-        )
-        listOf(leftLeg, rightLeg, crossbar).forEach { path ->
-            clipPath(path) {
-                drawRect(
-                    brush = band,
-                    topLeft = Offset(sweepX - 36f, 0f),
-                    size = androidx.compose.ui.geometry.Size(72f, 108f),
-                )
-            }
-        }
-    }
-
-    if (bracket > 0f) {
-        val color = palette.accent.copy(alpha = 0.20f * bracket)
-        val reach = 14f
-        val inset = 6f
-        val corners = listOf(
-            Offset(inset, inset) to Offset(inset + reach, inset),
-            Offset(inset, inset) to Offset(inset, inset + reach),
-            Offset(102f - inset, inset) to Offset(102f - inset - reach, inset),
-            Offset(102f - inset, inset) to Offset(102f - inset, inset + reach),
-            Offset(inset, 102f - inset) to Offset(inset + reach, 102f - inset),
-            Offset(inset, 102f - inset) to Offset(inset, 102f - inset - reach),
-            Offset(102f - inset, 102f - inset) to Offset(102f - inset - reach, 102f - inset),
-            Offset(102f - inset, 102f - inset) to Offset(102f - inset, 102f - inset - reach),
-        )
-        corners.forEach { (start, end) ->
-            drawLine(color, start, end, strokeWidth = 1f)
-        }
-    }
-}
-
-private fun DrawScope.drawOrbit(
-    tilt: Float,
-    squash: Float,
-    start: Float,
-    sweep: Float,
-    color: Color,
-    alpha: Float,
-    dot: Color,
-) {
-    rotate(tilt, Offset(54f, 54f)) {
-        scale(1f, squash, Offset(54f, 54f)) {
-            drawCircle(
-                color = color.copy(alpha = alpha * 0.16f),
-                radius = 48f,
-                center = Offset(54f, 54f),
-                style = Stroke(width = 0.65f),
-            )
-            drawArc(
-                color = color.copy(alpha = alpha),
-                startAngle = start,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = Offset(6f, 6f),
-                size = androidx.compose.ui.geometry.Size(96f, 96f),
-                style = Stroke(width = 1.15f, cap = StrokeCap.Round),
-            )
-        }
-    }
-
-    val endRadians = ((start + sweep) * PI / 180.0)
-    val localX = 54f + 48f * cos(endRadians).toFloat()
-    val localY = 54f + 48f * squash * sin(endRadians).toFloat()
-    val tiltRadians = (tilt * PI / 180.0)
-    val x = 54f + (localX - 54f) * cos(tiltRadians).toFloat() -
-        (localY - 54f) * sin(tiltRadians).toFloat()
-    val y = 54f + (localX - 54f) * sin(tiltRadians).toFloat() +
-        (localY - 54f) * cos(tiltRadians).toFloat()
-    drawCircle(
-        color = dot.copy(alpha = 0.26f * alpha),
-        radius = 4.2f,
-        center = Offset(x, y),
-    )
-    drawCircle(
-        color = dot.copy(alpha = alpha.coerceAtMost(1f)),
-        radius = 1.45f,
-        center = Offset(x, y),
-    )
 }

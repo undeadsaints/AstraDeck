@@ -50,6 +50,9 @@ struct Host {
     void (*retro_get_system_av_info)(retro_system_av_info *) = nullptr;
     size_t (*retro_get_memory_size)(unsigned) = nullptr;
     void *(*retro_get_memory_data)(unsigned) = nullptr;
+    size_t (*retro_serialize_size)() = nullptr;
+    bool (*retro_serialize)(void *, size_t) = nullptr;
+    bool (*retro_unserialize)(const void *, size_t) = nullptr;
 
     std::string systemDir;
     std::string saveDir;
@@ -668,6 +671,80 @@ void readSaveRam(Host *host) {
     LOGI("restored %zu bytes of save RAM", read);
 }
 
+bool saveStateToFile(Host *host, const std::string &path) {
+    if (host == nullptr || host->retro_serialize_size == nullptr ||
+        host->retro_serialize == nullptr) {
+        LOGE("core cannot serialize save states");
+        return false;
+    }
+    const size_t size = host->retro_serialize_size();
+    if (size == 0) {
+        LOGE("core reported an empty save state");
+        return false;
+    }
+    std::vector<uint8_t> data(size);
+    if (!host->retro_serialize(data.data(), data.size())) {
+        LOGE("retro_serialize failed for %zu bytes", size);
+        return false;
+    }
+
+    const std::string temp = path + ".tmp";
+    FILE *file = fopen(temp.c_str(), "wb");
+    if (file == nullptr) {
+        LOGE("could not open state file: %s", temp.c_str());
+        return false;
+    }
+    const size_t written = fwrite(data.data(), 1, data.size(), file);
+    fclose(file);
+    if (written != data.size()) {
+        LOGE("short state write: %zu of %zu", written, data.size());
+        unlink(temp.c_str());
+        return false;
+    }
+    if (rename(temp.c_str(), path.c_str()) != 0) {
+        LOGE("could not replace state file: %s", path.c_str());
+        unlink(temp.c_str());
+        return false;
+    }
+    LOGI("saved state: %zu bytes", data.size());
+    return true;
+}
+
+bool loadStateFromFile(Host *host, const std::string &path) {
+    if (host == nullptr || host->retro_unserialize == nullptr) {
+        LOGE("core cannot load save states");
+        return false;
+    }
+    FILE *file = fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        LOGE("could not open state file: %s", path.c_str());
+        return false;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return false;
+    }
+    const long length = ftell(file);
+    if (length <= 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        LOGE("state file is empty: %s", path.c_str());
+        return false;
+    }
+    std::vector<uint8_t> data(static_cast<size_t>(length));
+    const size_t read = fread(data.data(), 1, data.size(), file);
+    fclose(file);
+    if (read != data.size()) {
+        LOGE("short state read: %zu of %zu", read, data.size());
+        return false;
+    }
+    if (!host->retro_unserialize(data.data(), data.size())) {
+        LOGE("retro_unserialize rejected %zu bytes", data.size());
+        return false;
+    }
+    LOGI("loaded state: %zu bytes", data.size());
+    return true;
+}
+
 void releaseCore(Host *host) {
     if (host == nullptr) return;
     destroyHwRender(host);
@@ -792,6 +869,9 @@ Java_com_astradeck_emulation_NativeCore_loadCore(
     resolve(core, "retro_reset", host->retro_reset);
     resolve(core, "retro_get_memory_size", host->retro_get_memory_size);
     resolve(core, "retro_get_memory_data", host->retro_get_memory_data);
+    resolve(core, "retro_serialize_size", host->retro_serialize_size);
+    resolve(core, "retro_serialize", host->retro_serialize);
+    resolve(core, "retro_unserialize", host->retro_unserialize);
 
     if (!ok) {
         dlclose(core);
@@ -1023,6 +1103,30 @@ Java_com_astradeck_emulation_NativeCore_saveRam(JNIEnv *, jobject, jlong handle)
     if (host == nullptr) return JNI_FALSE;
     writeSaveRam(host);
     return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_astradeck_emulation_NativeCore_saveState(
+        JNIEnv *env, jobject, jlong handle, jstring path) {
+    Host *host = reinterpret_cast<Host *>(handle);
+    if (host == nullptr || path == nullptr) return JNI_FALSE;
+    const char *chars = env->GetStringUTFChars(path, nullptr);
+    if (chars == nullptr) return JNI_FALSE;
+    const std::string statePath = chars;
+    env->ReleaseStringUTFChars(path, chars);
+    return saveStateToFile(host, statePath) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_astradeck_emulation_NativeCore_loadState(
+        JNIEnv *env, jobject, jlong handle, jstring path) {
+    Host *host = reinterpret_cast<Host *>(handle);
+    if (host == nullptr || path == nullptr) return JNI_FALSE;
+    const char *chars = env->GetStringUTFChars(path, nullptr);
+    if (chars == nullptr) return JNI_FALSE;
+    const std::string statePath = chars;
+    env->ReleaseStringUTFChars(path, chars);
+    return loadStateFromFile(host, statePath) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

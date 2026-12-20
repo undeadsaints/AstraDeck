@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +62,9 @@ import com.astradeck.data.ArcadeBiosFinding
 import com.astradeck.data.BoxArtRepository.BoxArtCandidate
 import com.astradeck.data.DownloadableCoreCatalog
 import com.astradeck.data.RetroArchCoreCatalog
+import com.astradeck.emulation.ControllerMappingStore
 import com.astradeck.emulation.EmbeddedCoreCatalog
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.DownloadKind
 import com.astradeck.model.Game
 import com.astradeck.model.GameSource
@@ -90,6 +93,7 @@ import com.astradeck.ui.screens.NetworkScreen
 import com.astradeck.ui.screens.OnboardingScreen
 import com.astradeck.ui.screens.OnboardingStep
 import com.astradeck.ui.screens.SettingsScreen
+import com.astradeck.ui.theme.AmbientArtworkLevel
 import com.astradeck.ui.theme.AstraTheme
 import com.astradeck.ui.theme.ClockFormat
 import com.astradeck.ui.theme.DeckBrand
@@ -103,6 +107,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Keys that keep their navigation/activation meaning while a mapping row is
+ * focused in Quick Access. Everything else bindable is treated as a direct
+ * binding press for that row.
+ */
+private val remapActivationKeys = setOf(
+    KeyEvent.KEYCODE_DPAD_UP,
+    KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_ENTER,
+    KeyEvent.KEYCODE_NUMPAD_ENTER,
+    KeyEvent.KEYCODE_SPACE,
+    KeyEvent.KEYCODE_TAB,
+    KeyEvent.KEYCODE_BUTTON_A,
+    KeyEvent.KEYCODE_BUTTON_B,
+    KeyEvent.KEYCODE_BUTTON_MODE,
+    KeyEvent.KEYCODE_BACK,
+)
 
 @Composable
 fun AstraApp() {
@@ -126,6 +151,9 @@ fun AstraApp() {
     }
     var homeLayout by remember {
         mutableStateOf(HomeLayout.fromKey(preferences.getString("home_layout", null)))
+    }
+    var ambientLevel by remember {
+        mutableStateOf(AmbientArtworkLevel.fromKey(preferences.getString("ambient_artwork", null)))
     }
     var clockFormat by remember {
         mutableStateOf(ClockFormat.fromKey(preferences.getString("clock_format", null)))
@@ -188,6 +216,13 @@ fun AstraApp() {
                         preferences.edit().putString("clock_format", next.key).apply()
                     }
                 },
+                ambientLevel = ambientLevel,
+                onAmbientLevelChange = { next ->
+                    if (next != ambientLevel) {
+                        ambientLevel = next
+                        preferences.edit().putString("ambient_artwork", next.key).apply()
+                    }
+                },
                 iconStyle = iconStyle,
                 onIconStyleChange = { next ->
                     if (next != iconStyle) {
@@ -228,6 +263,8 @@ private fun AstraRoot(
     onHomeLayoutChange: (HomeLayout) -> Unit,
     clockFormat: ClockFormat,
     onClockFormatChange: (ClockFormat) -> Unit,
+    ambientLevel: AmbientArtworkLevel,
+    onAmbientLevelChange: (AmbientArtworkLevel) -> Unit,
     customThemes: List<ThemePack>,
     activeThemePackId: String?,
     onApplyThemePack: (ThemePack) -> Unit,
@@ -244,8 +281,21 @@ private fun AstraRoot(
     val graph = remember(context) { AppGraph.get(context) }
 
     val games by graph.library.games.collectAsState()
+    val saveRevision by SaveStateStore.revision.collectAsState()
     // Android launcher packages are surfaced only in the App Drawer.
     val gameLibrary = remember(games) { games.filter { it.source != GameSource.ANDROID } }
+    // A state written by a different core cannot be restored by this game's
+    // current core, so treat it as not resumable on Home, Library, and Detail
+    // until the core is switched back. The Saves tab still lists the slot and
+    // marks it as a different core.
+    val resumeStates = remember(context, gameLibrary, saveRevision) {
+        gameLibrary.mapNotNull { game ->
+            val core = game.embeddedCore ?: return@mapNotNull null
+            SaveStateStore.info(context, game.id, SaveStateStore.AUTO_SLOT)
+                ?.takeIf { it.coreId.isBlank() || it.coreId == core.id }
+                ?.let { game.id to it }
+        }.toMap()
+    }
     val romFolders by graph.library.romFolders.collectAsState()
     val launchEvents by graph.library.events.collectAsState()
     val scanning by graph.library.scanning.collectAsState()
@@ -298,6 +348,7 @@ private fun AstraRoot(
     var onboardingStep by remember { mutableStateOf(0) }
     var homeFocusId by remember { mutableStateOf<String?>(null) }
     var libraryFocusId by remember { mutableStateOf<String?>(null) }
+    var consoleSpotlightId by remember { mutableStateOf<String?>(null) }
     var libraryWheelMode by remember { mutableStateOf(true) }
     var librarySelectedId by remember { mutableStateOf<String?>(null) }
     var libraryRomOnly by remember { mutableStateOf(false) }
@@ -711,8 +762,34 @@ private fun AstraRoot(
 
     val rootFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        runCatching { rootFocus.requestFocus() }
+        // Let each screen's InitialFocus claim its first control first. An
+        // eager root request can land after layout and override the screen's
+        // request, leaving the focus ring invisible until the first D-pad
+        // press. Only fall back to the root if nothing claimed focus.
+        repeat(30) { withFrameNanos { } }
+        if (controller.focusedId == null) {
+            runCatching { rootFocus.requestFocus() }
+        }
     }
+
+    // Ambient artwork follows whatever game the shell is presenting: the open
+    // detail sheet, the console spotlight, or the wheel selection on Home and
+    // Library. Other destinations keep the pure theme backdrop.
+    val ambientGame = run {
+        if (onboardingOpen || bootVisible) return@run null
+        if (detailGame != null) {
+            detailGame?.let { selected ->
+                gameLibrary.firstOrNull { it.id == selected.id } ?: selected
+            }
+        } else if (tab == DeckTab.HOME && homeLayout == HomeLayout.CONSOLE) {
+            consoleSpotlightId?.let { id -> gameLibrary.firstOrNull { it.id == id } }
+        } else if (tab == DeckTab.HOME || tab == DeckTab.LIBRARY) {
+            librarySelectedId?.let { id -> gameLibrary.firstOrNull { it.id == id } }
+        } else {
+            null
+        }
+    }
+    val ambientCoverPath = ambientGame?.let { boxArtCovers[it.id] }
 
     Box(
         modifier = Modifier
@@ -733,6 +810,31 @@ private fun AstraRoot(
                         quickAccessState.captureKey(context, native.keyCode)
                     }
                     return@onPreviewKeyEvent true
+                }
+                // Pressing another gamepad button on a focused mapping row
+                // binds that button directly. Without this the row's clickable
+                // would swallow the first press just to open capture, and the
+                // player would have to press the same button twice.
+                if (quickAccessOpen &&
+                    native.action == KeyEvent.ACTION_DOWN &&
+                    native.repeatCount == 0 &&
+                    native.keyCode !in remapActivationKeys &&
+                    ControllerMappingStore.isBindableKey(native.keyCode)
+                ) {
+                    val coreId = quickAccessState.remapCoreId
+                    val actionId = controller.focusedId
+                        ?.takeIf { it.startsWith("qa-input-") }
+                        ?.removePrefix("qa-input-")
+                        ?.toIntOrNull()
+                    if (coreId != null &&
+                        actionId != null &&
+                        ControllerMappingStore.actions.any { it.id == actionId }
+                    ) {
+                        quickAccessState.remapCoreId = coreId
+                        quickAccessState.beginRemap(actionId)
+                        quickAccessState.captureKey(context, native.keyCode)
+                        return@onPreviewKeyEvent true
+                    }
                 }
                 if (native.action == KeyEvent.ACTION_UP &&
                     native.keyCode == quickAccessState.swallowKeyUp
@@ -799,7 +901,10 @@ private fun AstraRoot(
             .focusRequester(rootFocus)
             .focusable(),
     ) {
-        DeckBackdrop()
+        DeckBackdrop(
+            ambientCoverPath = ambientCoverPath,
+            ambientLevel = ambientLevel,
+        )
 
         if (!onboardingOpen) {
             Column(
@@ -829,6 +934,14 @@ private fun AstraRoot(
                     val selectedGame = detailGame
                     val game = selectedGame?.let { selected ->
                         games.firstOrNull { it.id == selected.id } ?: selected
+                    }
+                    val detailSaveStates = remember(game?.id, game?.usesEmbeddedCore, saveRevision) {
+                        val target = game
+                        if (target != null && target.usesEmbeddedCore) {
+                            SaveStateStore.slots(context, target.id)
+                        } else {
+                            emptyList()
+                        }
                     }
                     when {
                         game != null -> GameDetailScreen(
@@ -907,6 +1020,11 @@ private fun AstraRoot(
                                 }
                             },
                             onAction = { showToast(it) },
+                            saveStates = detailSaveStates,
+                            onDeleteSaveState = { slot ->
+                                SaveStateStore.deleteSlot(context, game.id, slot)
+                                showToast("${SaveStateStore.slotName(slot)} deleted")
+                            },
                             boxArtCached = boxArtCovers.containsKey(game.id),
                             boxArtMatchedName = graph.boxArt.entry(game.id)?.matchedName,
                             boxArtBusy = game.id in fetchingBoxArtIds,
@@ -1015,11 +1133,14 @@ private fun AstraRoot(
                                 games = gameLibrary,
                                 device = device,
                                 clockFormat = clockFormat,
+                                resumeStates = resumeStates,
+                                onSpotlightChange = { consoleSpotlightId = it },
                                 onOpenGame = { target ->
                                     homeFocusId = controller.focusedId ?: "console-open-spotlight"
                                     librarySelectedId = target.id
                                     detailGame = target
                                 },
+                                onResumeGame = { target -> launchGame(target) },
                                 onOpenSystem = { key ->
                                     if (key.isNullOrBlank()) {
                                         libraryRomOnly = false
@@ -1059,6 +1180,7 @@ private fun AstraRoot(
                             wheelMode = true,
                             initialSelectedGameId = librarySelectedId,
                             onSelectedGameChange = { librarySelectedId = it },
+                            resumeStates = resumeStates,
                             onRefresh = { graph.library.refresh() },
                             onAddRomFolder = { romFolderPicker.launch(null) },
                             homeMode = true,
@@ -1083,6 +1205,7 @@ private fun AstraRoot(
                             onWheelModeChange = { libraryWheelMode = it },
                             initialSelectedGameId = librarySelectedId,
                             onSelectedGameChange = { librarySelectedId = it },
+                            resumeStates = resumeStates,
                             onRefresh = { graph.library.refresh() },
                             onAddRomFolder = { romFolderPicker.launch(null) },
                         )
@@ -1448,6 +1571,13 @@ private fun AstraRoot(
                                 if (next != clockFormat) {
                                     onClockFormatChange(next)
                                     showToast("Clock set to ${next.label}")
+                                }
+                            },
+                            ambientLevel = ambientLevel,
+                            onAmbientLevelChange = { next ->
+                                if (next != ambientLevel) {
+                                    onAmbientLevelChange(next)
+                                    showToast("Ambient artwork set to ${next.label}")
                                 }
                             },
                             achievementStatus = achievementStatus,

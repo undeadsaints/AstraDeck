@@ -25,6 +25,14 @@ object ControllerMappingStore {
 
     private const val LAST_CORE = "last_core"
 
+    private const val STICK_DEADZONE = "stick_deadzone"
+
+    /** Matches the historical fixed threshold so existing players feel the same. */
+    const val DEFAULT_STICK_DEADZONE = 0.45f
+
+    /** Selectable deadzone stops, in the order the Controller Lab cycles them. */
+    val STICK_DEADZONE_STEPS = listOf(0.25f, 0.35f, 0.45f, 0.55f, 0.65f)
+
     data class Action(val id: Int, val label: String)
 
     /**
@@ -202,6 +210,27 @@ object ControllerMappingStore {
     }
 
     /**
+     * Left-stick threshold before it acts as a D-pad direction in Astra's
+     * embedded player. The right stick stays fully analog.
+     */
+    fun stickDeadzone(context: Context): Float =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getFloat(STICK_DEADZONE, DEFAULT_STICK_DEADZONE)
+            .coerceIn(0.2f, 0.7f)
+
+    fun setStickDeadzone(context: Context, value: Float) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(STICK_DEADZONE, value.coerceIn(0.2f, 0.7f))
+            .apply()
+    }
+
+    /** Next stop after [current], wrapping to the lowest once past the highest. */
+    fun nextStickDeadzone(current: Float): Float =
+        STICK_DEADZONE_STEPS.firstOrNull { it > current + 0.001f }
+            ?: STICK_DEADZONE_STEPS.first()
+
+    /**
      * Keys a remap editor may capture. The guide button is reserved for Quick
      * Access, Back cancels capture, and ordinary keyboard keys are allowed so
      * the same editor works on a handheld or with a keyboard attached.
@@ -243,7 +272,9 @@ object ControllerMappingStore {
         KeyEvent.KEYCODE_DPAD_DOWN -> "D-pad Down"
         KeyEvent.KEYCODE_DPAD_LEFT -> "D-pad Left"
         KeyEvent.KEYCODE_DPAD_RIGHT -> "D-pad Right"
+        KeyEvent.KEYCODE_DPAD_CENTER -> "D-pad Center"
         KeyEvent.KEYCODE_ENTER -> "Enter"
+        KeyEvent.KEYCODE_NUMPAD_ENTER -> "Numpad Enter"
         KeyEvent.KEYCODE_SPACE -> "Space"
         KeyEvent.KEYCODE_TAB -> "Tab"
         else -> KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")

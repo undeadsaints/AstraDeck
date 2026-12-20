@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astradeck.data.DeviceState
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.Game
 import com.astradeck.model.GameSource
 import com.astradeck.model.RomSystemCatalog
@@ -55,6 +57,8 @@ import com.astradeck.ui.components.ConsoleBadge
 import com.astradeck.ui.components.DeckButton
 import com.astradeck.ui.components.DeckIcon
 import com.astradeck.ui.components.GameArt
+import com.astradeck.ui.components.ResumeBadge
+import com.astradeck.ui.focus.DeckDirection
 import com.astradeck.ui.focus.InitialFocus
 import com.astradeck.ui.focus.SpatialFocusController
 import com.astradeck.ui.focus.deckFocusable
@@ -83,7 +87,10 @@ fun ConsoleHomeScreen(
     games: List<Game>,
     device: DeviceState,
     clockFormat: ClockFormat,
+    resumeStates: Map<String, SaveStateStore.Info> = emptyMap(),
+    onSpotlightChange: (String?) -> Unit = {},
     onOpenGame: (Game) -> Unit,
+    onResumeGame: (Game) -> Unit = onOpenGame,
     onOpenSystem: (String?) -> Unit,
     onSeeLibrary: () -> Unit,
     onRefresh: () -> Unit,
@@ -102,7 +109,26 @@ fun ConsoleHomeScreen(
         return
     }
 
-    var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val resumeBySystem: Map<String, Pair<Game, SaveStateStore.Info>?> = remember(
+        systems,
+        resumeStates,
+    ) {
+        systems.associate { system ->
+            system.key to system.games
+                .mapNotNull { game -> resumeStates[game.id]?.let { game to it } }
+                .maxByOrNull { it.second.savedAtMs }
+        }
+    }
+    val initialIndex = remember(systems, resumeBySystem) {
+        val newestKey = resumeBySystem.entries
+            .mapNotNull { entry -> entry.value?.let { entry.key to it.second.savedAtMs } }
+            .maxByOrNull { it.second }
+            ?.first
+        newestKey
+            ?.let { key -> systems.indexOfFirst { it.key == key }.takeIf { it >= 0 } }
+            ?: 0
+    }
+    var selectedIndex by rememberSaveable { mutableIntStateOf(initialIndex) }
     val safeIndex = selectedIndex.coerceIn(0, systems.lastIndex)
     val selected = systems[safeIndex]
     val listState = rememberLazyListState()
@@ -132,7 +158,8 @@ fun ConsoleHomeScreen(
             label = "consoleBackdrop",
         ) { backdropKey ->
             val system = systems.firstOrNull { it.key == backdropKey } ?: selected
-            val art = system.games.maxByOrNull { it.lastPlayedEpochMs }
+            val art = resumeBySystem[system.key]?.first
+                ?: system.games.maxByOrNull { it.lastPlayedEpochMs }
                 ?: system.games.firstOrNull()
             Box(Modifier.fillMaxSize()) {
                 if (art != null) {
@@ -258,7 +285,33 @@ fun ConsoleHomeScreen(
                             .padding(vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        ConsoleBadge(system.key.ifBlank { "library" }, size = 68.dp)
+                        val hasResume = resumeBySystem[system.key] != null
+                        Box {
+                            ConsoleBadge(system.key.ifBlank { "library" }, size = 68.dp)
+                            if (hasResume) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 8.dp, y = (-4).dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(DeckColors.Accent)
+                                        .border(
+                                            1.dp,
+                                            Color.Black.copy(alpha = 0.55f),
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "RESUME",
+                                        style = DeckTypography.labelSmall,
+                                        color = DeckColors.OnAccent,
+                                        fontSize = 7.sp,
+                                        letterSpacing = 0.5.sp,
+                                    )
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(9.dp))
                         Text(
                             text = system.label,
@@ -294,8 +347,13 @@ fun ConsoleHomeScreen(
             }
 
             Spacer(Modifier.height(18.dp))
-            val spotlight = selected.games.maxByOrNull { it.lastPlayedEpochMs }
+            val spotlight = resumeBySystem[selected.key]?.first
+                ?: selected.games.maxByOrNull { it.lastPlayedEpochMs }
                 ?: selected.games.firstOrNull()
+            LaunchedEffect(spotlight?.id) {
+                onSpotlightChange(spotlight?.id)
+            }
+            val spotlightResume = spotlight?.let { resumeStates[it.id] }
             if (spotlight != null) {
                 Row(
                     modifier = Modifier
@@ -305,9 +363,17 @@ fun ConsoleHomeScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "LATEST IN ${selected.label.uppercase()}",
+                            text = if (spotlightResume != null) {
+                                "RESUME IN ${selected.label.uppercase()}"
+                            } else {
+                                "LATEST IN ${selected.label.uppercase()}"
+                            },
                             style = DeckTypography.labelSmall,
-                            color = DeckColors.TextTertiary,
+                            color = if (spotlightResume != null) {
+                                DeckColors.Accent
+                            } else {
+                                DeckColors.TextTertiary
+                            },
                             letterSpacing = 1.4.sp,
                         )
                         Spacer(Modifier.height(3.dp))
@@ -319,20 +385,56 @@ fun ConsoleHomeScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = spotlight.activityLabel +
-                                spotlight.achievement?.let { " · ${it.label} achievements" }.orEmpty(),
+                            text = if (spotlightResume != null) {
+                                "Auto resume · ${SaveStateStore.relativeTime(spotlightResume.savedAtMs)} · " +
+                                    spotlight.activityLabel +
+                                    spotlight.achievement?.let {
+                                        " · ${it.label} achievements"
+                                    }.orEmpty()
+                            } else {
+                                spotlight.activityLabel +
+                                    spotlight.achievement?.let {
+                                        " · ${it.label} achievements"
+                                    }.orEmpty()
+                            },
                             style = DeckTypography.labelSmall,
-                            color = DeckColors.TextSecondary,
+                            color = if (spotlightResume != null) {
+                                DeckColors.TextSecondary
+                            } else {
+                                DeckColors.TextSecondary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (spotlightResume != null) {
+                        ResumeBadge(savedAtMs = spotlightResume.savedAtMs)
+                        Spacer(Modifier.width(12.dp))
+                    }
                     DeckButton(
-                        label = "Open",
-                        onClick = { onOpenGame(spotlight) },
+                        label = if (spotlightResume != null) "Resume" else "Open",
+                        onClick = {
+                            if (spotlightResume != null) {
+                                onResumeGame(spotlight)
+                            } else {
+                                onOpenGame(spotlight)
+                            }
+                        },
                         controller = controller,
                         focusId = "console-open-spotlight",
                         group = "console-actions",
                         primary = true,
                         icon = DeckIcon.Play,
+                        onMoveDirection = { direction ->
+                            // Resume sits on the right, so spatial scoring on Up
+                            // would pick whichever system badge is aligned above
+                            // it instead of the carousel's selected system.
+                            if (direction == DeckDirection.Up) {
+                                controller.focus("console-system-${selected.key}")
+                            } else {
+                                false
+                            }
+                        },
                     )
                 }
             }

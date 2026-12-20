@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,7 @@ import com.astradeck.data.BoxArtRepository.BoxArtCandidate
 import com.astradeck.data.InstalledDriver
 import com.astradeck.data.RetroArchCore
 import com.astradeck.emulation.EmbeddedCoreCatalog
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.Game
 import com.astradeck.model.LaunchEvent
 import com.astradeck.model.TunnelProfile
@@ -58,9 +60,11 @@ import com.astradeck.ui.components.DeckIconButton
 import com.astradeck.ui.components.DetailInfoRow
 import com.astradeck.ui.components.GameArt
 import com.astradeck.ui.components.GlassPanel
+import com.astradeck.ui.components.ResumeBadge
 import com.astradeck.ui.components.SettingRow
 import com.astradeck.ui.components.SourceBadge
 import com.astradeck.ui.components.StatTile
+import com.astradeck.ui.focus.DeckDirection
 import com.astradeck.ui.focus.InitialFocus
 import com.astradeck.ui.focus.SpatialFocusController
 import com.astradeck.ui.focus.deckFocusable
@@ -75,6 +79,7 @@ private enum class DetailTab(val label: String) {
     OVERVIEW("Overview"),
     LAUNCH("Launch"),
     ACTIVITY("Activity"),
+    SAVES("Saves"),
     FILES("Files"),
 }
 
@@ -95,6 +100,8 @@ fun GameDetailScreen(
     onVerify: () -> Unit,
     onUninstall: () -> Unit,
     onAction: (String) -> Unit,
+    saveStates: List<SaveStateStore.Info?> = emptyList(),
+    onDeleteSaveState: (Int) -> Unit = {},
     boxArtCached: Boolean = false,
     boxArtMatchedName: String? = null,
     boxArtBusy: Boolean = false,
@@ -113,7 +120,22 @@ fun GameDetailScreen(
 ) {
     var tab by remember(game.id) { mutableStateOf(DetailTab.OVERVIEW) }
 
+    // Slot 0 only counts as resumable when it was written by the core this
+    // game launches with; a state from another core stays visible in the Saves
+    // tab with a differing-core warning instead of promising a resume.
+    val autoResume = if (game.usesEmbeddedCore) {
+        saveStates.getOrNull(SaveStateStore.AUTO_SLOT)?.takeIf { info ->
+            info.coreId.isBlank() || info.coreId == game.embeddedCoreId
+        }
+    } else {
+        null
+    }
+    val savedSlotCount = saveStates.count { it != null }
+    val visibleTabs = remember(game.usesEmbeddedCore) {
+        DetailTab.entries.filter { it != DetailTab.SAVES || game.usesEmbeddedCore }
+    }
     val primaryLabel = when {
+        autoResume != null -> "Resume"
         game.usesEmbeddedCore -> "Play ROM"
         game.romUri != null && !game.installed -> "Emulator missing"
         !game.installed -> "Not installed"
@@ -182,19 +204,32 @@ fun GameDetailScreen(
                 game = game,
                 controller = controller,
                 primaryLabel = primaryLabel,
+                resumeInfo = autoResume,
+                activeTabFocusId = "detail-tab-${tab.name.lowercase()}",
                 onPlay = { onPlay(game) },
                 onManage = onOpenAppInfo,
             )
             InfoPanel(game, assignedProfile, assignedDriver)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailTab.entries.forEach { entry ->
+                visibleTabs.forEach { entry ->
                     DeckChip(
-                        label = entry.label,
+                        label = if (entry == DetailTab.SAVES && savedSlotCount > 0) {
+                            "${entry.label} · $savedSlotCount"
+                        } else {
+                            entry.label
+                        },
                         selected = tab == entry,
                         onClick = { tab = entry },
                         controller = controller,
                         focusId = "detail-tab-${entry.name.lowercase()}",
                         group = "detail-tabs",
+                        onMoveDirection = { direction ->
+                            if (direction == DeckDirection.Up) {
+                                controller.focus("detail-manage")
+                            } else {
+                                false
+                            }
+                        },
                     )
                 }
             }
@@ -233,6 +268,12 @@ fun GameDetailScreen(
                     controller = controller,
                     onAction = onAction,
                 )
+                DetailTab.SAVES -> SavesTab(
+                    game = game,
+                    controller = controller,
+                    saveStates = saveStates,
+                    onDeleteSaveState = onDeleteSaveState,
+                )
                 DetailTab.FILES -> FilesTab(
                     game = game,
                     controller = controller,
@@ -250,6 +291,8 @@ private fun DetailHero(
     game: Game,
     controller: SpatialFocusController,
     primaryLabel: String,
+    resumeInfo: SaveStateStore.Info?,
+    activeTabFocusId: String,
     onPlay: () -> Unit,
     onManage: () -> Unit,
 ) {
@@ -323,6 +366,10 @@ private fun DetailHero(
                         )
                     }
                 }
+                if (resumeInfo != null) {
+                    Spacer(Modifier.width(6.dp))
+                    ResumeBadge(savedAtMs = resumeInfo.savedAtMs)
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text(
@@ -375,6 +422,13 @@ private fun DetailHero(
                 modifier = Modifier.fillMaxWidth(),
                 primary = true,
                 icon = DeckIcon.Play,
+                onMoveDirection = { direction ->
+                    if (direction == DeckDirection.Down) {
+                        controller.focus("detail-manage")
+                    } else {
+                        false
+                    }
+                },
             )
             Spacer(Modifier.height(9.dp))
             DeckButton(
@@ -390,6 +444,16 @@ private fun DetailHero(
                 modifier = Modifier.fillMaxWidth(),
                 primary = false,
                 icon = DeckIcon.Info,
+                onMoveDirection = { direction ->
+                    when (direction) {
+                        // The tab row sits far left under these full-width
+                        // buttons; spatial scoring would skip it for aligned
+                        // content below the fold.
+                        DeckDirection.Down -> controller.focus(activeTabFocusId)
+                        DeckDirection.Up -> controller.focus("detail-primary")
+                        else -> false
+                    }
+                },
             )
         }
     }
@@ -773,8 +837,10 @@ private fun OverviewTab(
                     text = when {
                         game.usesEmbeddedCore ->
                             "Astra runs the on-device core in this process. Save RAM is " +
-                                "written to app-private storage when you pause or exit; the " +
-                                "ROM itself stays in the folder you granted."
+                                "written to app-private storage when you exit; the automatic " +
+                                "resume point is saved when you pause or exit, plus four manual " +
+                                "slots from the pause menu. The ROM itself stays in the folder " +
+                                "you granted."
                         game.romUri != null ->
                             "Astra records the ROM hand-off locally. The emulator owns " +
                                 "cores, BIOS files, saves, and graphics settings; Astra " +
@@ -1257,4 +1323,292 @@ private fun FilesTab(
             )
         }
     }
+}
+
+@Composable
+private fun SavesTab(
+    game: Game,
+    controller: SpatialFocusController,
+    saveStates: List<SaveStateStore.Info?>,
+    onDeleteSaveState: (Int) -> Unit,
+) {
+    var confirmSlot by remember(game.id) { mutableStateOf<Int?>(null) }
+    val slots = remember(saveStates) {
+        List(SaveStateStore.SLOT_COUNT) { index -> saveStates.getOrNull(index) }
+    }
+    val savedCount = slots.count { it != null }
+    val autoInfo = slots[SaveStateStore.AUTO_SLOT]
+    val currentCoreId = game.embeddedCore?.id
+    val autoWrongCore = autoInfo != null &&
+        autoInfo.coreId.isNotBlank() &&
+        currentCoreId != null &&
+        autoInfo.coreId != currentCoreId
+
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Save state timeline",
+                    style = DeckTypography.headlineSmall,
+                    color = DeckColors.TextPrimary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        savedCount == 0 ->
+                            "No save states yet. Slot 0 is written automatically when you pause " +
+                                "or exit; slots 1–4 are manual checkpoints from the pause menu."
+                        autoInfo == null ->
+                            "$savedCount of ${SaveStateStore.SLOT_COUNT} slots in use · No auto " +
+                                "resume point yet; it is written when you pause or exit."
+                        autoWrongCore ->
+                            "$savedCount of ${SaveStateStore.SLOT_COUNT} slots in use · Auto resume " +
+                                "was saved with ${saveCoreLabel(autoInfo.coreId)}, so this core " +
+                                "cannot resume it. Switch back to that core to load it."
+                        else ->
+                            "$savedCount of ${SaveStateStore.SLOT_COUNT} slots in use · Slot 0 " +
+                                "resumes automatically when you press Resume."
+                    },
+                    style = DeckTypography.bodySmall,
+                    color = if (autoWrongCore) DeckColors.Danger else DeckColors.TextSecondary,
+                )
+            }
+            if (autoInfo != null && !autoWrongCore) {
+                Spacer(Modifier.width(12.dp))
+                ResumeBadge(savedAtMs = autoInfo.savedAtMs)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            slots.forEachIndexed { slot, info ->
+                SaveSlotCard(
+                    slot = slot,
+                    info = info,
+                    currentCoreId = currentCoreId,
+                    confirmingDelete = confirmSlot == slot,
+                    onRequestDelete = { confirmSlot = slot },
+                    onCancelDelete = { confirmSlot = null },
+                    onConfirmDelete = {
+                        confirmSlot = null
+                        onDeleteSaveState(slot)
+                    },
+                    controller = controller,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Save states are stored only in Astra's app-private folder " +
+                "(files/savestates). Deleting a state never touches in-game saves or save RAM. " +
+                "Slots written by a different core are marked and cannot be loaded here.",
+            style = DeckTypography.bodySmall,
+            color = DeckColors.TextTertiary,
+        )
+    }
+}
+
+@Composable
+private fun SaveSlotCard(
+    slot: Int,
+    info: SaveStateStore.Info?,
+    currentCoreId: String?,
+    confirmingDelete: Boolean,
+    onRequestDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    controller: SpatialFocusController,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val isAuto = slot == SaveStateStore.AUTO_SLOT
+    val wrongCore = info != null &&
+        info.coreId.isNotBlank() &&
+        currentCoreId != null &&
+        info.coreId != currentCoreId
+    val accent = if (isAuto) DeckColors.Accent else DeckColors.Secondary
+    val cardShape = if (info != null) {
+        DeckColors.Accent.copy(alpha = if (isAuto) 0.36f else 0.16f)
+    } else {
+        DeckColors.StrokeSubtle
+    }
+    // Inline delete confirmation swaps the Delete button for Keep / Delete
+    // state. Move focus explicitly so the controller is never left on a
+    // removed node with no visible ring.
+    var focusRequest by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusRequest) {
+        val target = focusRequest ?: return@LaunchedEffect
+        repeat(12) {
+            withFrameNanos { }
+            if (controller.focus(target)) {
+                focusRequest = null
+                return@LaunchedEffect
+            }
+        }
+        focusRequest = null
+    }
+    LaunchedEffect(confirmingDelete) {
+        if (confirmingDelete) {
+            focusRequest = "detail-save-$slot-keep"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DeckColors.Surface1.copy(alpha = 0.72f))
+            .border(1.dp, cardShape, shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (info != null) accent.copy(alpha = 0.16f) else DeckColors.Surface2,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                DeckIcon(
+                    icon = if (isAuto) DeckIcon.Play else DeckIcon.Clock,
+                    modifier = Modifier.size(16.dp),
+                    tint = if (info != null) accent else DeckColors.TextTertiary,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = SaveStateStore.slotName(slot),
+                        style = DeckTypography.titleSmall,
+                        color = if (info != null) {
+                            DeckColors.TextPrimary
+                        } else {
+                            DeckColors.TextSecondary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SlotStatusPill(
+                        label = when {
+                            wrongCore -> "DIFFERENT CORE"
+                            info != null -> "READY"
+                            else -> "EMPTY"
+                        },
+                        color = when {
+                            wrongCore -> DeckColors.Danger
+                            info != null -> DeckColors.Success
+                            else -> DeckColors.TextTertiary
+                        },
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                if (info != null) {
+                    Text(
+                        text = listOf(
+                            SaveStateStore.absoluteTime(info.savedAtMs),
+                            SaveStateStore.relativeTime(info.savedAtMs),
+                            formatBytes(info.sizeBytes),
+                            saveCoreLabel(info.coreId),
+                        ).joinToString(" · "),
+                        style = DeckTypography.bodySmall,
+                        color = if (wrongCore) DeckColors.Danger else DeckColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        text = if (isAuto) {
+                            "No automatic resume point yet · saved when you pause or exit"
+                        } else {
+                            "No state saved in this slot yet · save from the pause menu"
+                        },
+                        style = DeckTypography.bodySmall,
+                        color = DeckColors.TextTertiary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (info != null && !confirmingDelete) {
+                Spacer(Modifier.width(10.dp))
+                DeckButton(
+                    label = "Delete",
+                    onClick = onRequestDelete,
+                    controller = controller,
+                    focusId = "detail-save-$slot-delete",
+                    group = "detail-saves",
+                    primary = false,
+                    danger = true,
+                    icon = DeckIcon.Trash,
+                )
+            }
+        }
+        if (confirmingDelete) {
+            Spacer(Modifier.height(10.dp))
+            DeckDivider()
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Delete ${SaveStateStore.slotName(slot).lowercase()}? " +
+                        "This cannot be undone.",
+                    style = DeckTypography.bodySmall,
+                    color = DeckColors.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                DeckButton(
+                    label = "Keep",
+                    onClick = {
+                        focusRequest = "detail-save-$slot-delete"
+                        onCancelDelete()
+                    },
+                    controller = controller,
+                    focusId = "detail-save-$slot-keep",
+                    group = "detail-saves",
+                    primary = false,
+                )
+                Spacer(Modifier.width(8.dp))
+                DeckButton(
+                    label = "Delete state",
+                    onClick = {
+                        focusRequest = "detail-tab-saves"
+                        onConfirmDelete()
+                    },
+                    controller = controller,
+                    focusId = "detail-save-$slot-confirm",
+                    group = "detail-saves",
+                    primary = false,
+                    danger = true,
+                    icon = DeckIcon.Trash,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotStatusPill(label: String, color: Color) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(color.copy(alpha = 0.12f))
+            .border(1.dp, color.copy(alpha = 0.32f), shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            style = DeckTypography.labelSmall,
+            color = color,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun saveCoreLabel(coreId: String): String = when {
+    coreId.isBlank() -> "Unknown core"
+    else -> EmbeddedCoreCatalog.byId(coreId)?.name ?: coreId
 }

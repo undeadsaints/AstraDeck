@@ -45,11 +45,13 @@ class EmbeddedSession(
     val title: String,
     romUri: String,
     private val romTreeUri: String? = null,
+    private val stickDeadzone: Float = ControllerMappingStore.DEFAULT_STICK_DEADZONE,
 ) : Closeable {
 
     var error: String? = null
         private set
 
+    private val appContext = context.applicationContext
     private var handle: Long = 0L
     private var romFile: ParcelFileDescriptor? = null
     private val stagedFiles = ArrayList<File>()
@@ -530,11 +532,12 @@ class EmbeddedSession(
     /** Called once per frame before [render]. */
     fun pushInput() {
         if (handle == 0L) return
+        val threshold = stickDeadzone.coerceIn(0.2f, 0.7f)
         var mask = buttons.get()
-        if (axisX < -STICK_DEADZONE) mask = mask or (1 shl RetroPad.LEFT)
-        if (axisX > STICK_DEADZONE) mask = mask or (1 shl RetroPad.RIGHT)
-        if (axisY < -STICK_DEADZONE) mask = mask or (1 shl RetroPad.UP)
-        if (axisY > STICK_DEADZONE) mask = mask or (1 shl RetroPad.DOWN)
+        if (axisX < -threshold) mask = mask or (1 shl RetroPad.LEFT)
+        if (axisX > threshold) mask = mask or (1 shl RetroPad.RIGHT)
+        if (axisY < -threshold) mask = mask or (1 shl RetroPad.UP)
+        if (axisY > threshold) mask = mask or (1 shl RetroPad.DOWN)
         NativeCore.setInput(
             handle,
             mask,
@@ -566,6 +569,55 @@ class EmbeddedSession(
         if (handle != 0L) NativeCore.saveRam(handle)
     }
 
+    /**
+     * Serializes the running core into app-private state storage. The render
+     * loop calls [render] under the same monitor, so a state write never races
+     * a frame. Slot 0 is the automatic resume point; 1-4 are manual slots.
+     */
+    @Synchronized
+    fun saveState(slot: Int = SaveStateStore.AUTO_SLOT): Boolean {
+        if (handle == 0L || closed) return false
+        val file = SaveStateStore.slotFile(appContext, gameId, slot)
+        val ok = NativeCore.saveState(handle, file.absolutePath)
+        if (ok) {
+            SaveStateStore.record(appContext, gameId, slot, core.id, title)
+        } else {
+            file.delete()
+        }
+        return ok
+    }
+
+    @Synchronized
+    fun loadState(slot: Int = SaveStateStore.AUTO_SLOT): Boolean {
+        if (handle == 0L || closed) return false
+        val file = SaveStateStore.slotFile(appContext, gameId, slot)
+        if (!file.isFile || file.length() <= 0L) return false
+        val savedCore = SaveStateStore.coreId(appContext, gameId, slot)
+        if (savedCore != null && savedCore != core.id) return false
+        return NativeCore.loadState(handle, file.absolutePath)
+    }
+
+    fun hasState(slot: Int = SaveStateStore.AUTO_SLOT): Boolean =
+        SaveStateStore.hasSlot(appContext, gameId, slot)
+
+    /**
+     * Restores the automatic resume point after a fresh core load. A state
+     * recorded for a different core is left alone; a corrupt state for the
+     * same core is discarded so the next launch starts cleanly.
+     */
+    fun restoreAutoState(): Boolean {
+        if (!hasState()) return false
+        val savedCore = SaveStateStore.coreId(appContext, gameId, SaveStateStore.AUTO_SLOT)
+        if (savedCore != null && savedCore != core.id) return false
+        val restored = loadState()
+        if (!restored) SaveStateStore.deleteSlot(appContext, gameId, SaveStateStore.AUTO_SLOT)
+        return restored
+    }
+
+    fun clearState(slot: Int = SaveStateStore.AUTO_SLOT) {
+        SaveStateStore.deleteSlot(appContext, gameId, slot)
+    }
+
     @Synchronized
     override fun close() {
         if (closed) return
@@ -585,7 +637,6 @@ class EmbeddedSession(
     private companion object {
         /** Libretro's PCSX DualShock port device: RETRO_DEVICE_SUBCLASS(ANALOG, 1). */
         const val RETRO_DEVICE_PSE_DUALSHOCK = 0x0205
-        const val STICK_DEADZONE = 0.45f
         const val MAX_PARENT_SETS = 2
         const val MAX_PARENT_BYTES = 96L * 1024 * 1024
         val MAME_BIOS_ARCHIVES = listOf(

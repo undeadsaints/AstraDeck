@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -45,9 +50,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astradeck.data.DeviceState
+import com.astradeck.emulation.ControllerInputMonitor
+import com.astradeck.emulation.ControllerInputState
 import com.astradeck.emulation.ControllerMappingStore
 import com.astradeck.emulation.EmbeddedCoreCatalog
 import com.astradeck.model.Game
+import com.astradeck.ui.focus.DeckDirection
 import com.astradeck.ui.focus.FocusLayers
 import com.astradeck.ui.focus.InitialFocus
 import com.astradeck.ui.focus.LocalFocusLayer
@@ -57,6 +65,7 @@ import com.astradeck.ui.theme.DeckColors
 import com.astradeck.ui.theme.DeckTypography
 import com.astradeck.ui.theme.LocalDeckStyle
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * In-game overlay state survives closing and reopening the overlay while the
@@ -140,7 +149,7 @@ class QuickAccessState {
     }
 }
 
-private val overlayTabs = listOf("Status", "Device", "Net", "Input", "Nav")
+private val overlayTabs = listOf("Status", "Device", "Net", "Lab", "Nav")
 
 /**
  * Quick Access deliberately reports only what Astra can read. There is no
@@ -308,6 +317,12 @@ private fun QuickAccessPanel(
                     focusId = "qa-tab-$index",
                     group = "qa-tabs",
                     modifier = Modifier.weight(1f),
+                    onMoveDirection = { direction ->
+                        // The content pane sits above the footer; enter it first
+                        // instead of skipping past the scroll area.
+                        direction == DeckDirection.Down &&
+                            controller.focusFirstInGroup("qa-content")
+                    },
                 )
             }
         }
@@ -710,6 +725,29 @@ private fun InputTab(
         }
     }
 
+    // A fresh visit starts from live events only; a key released while another
+    // tab was open never carries over as "held" in the readout.
+    LaunchedEffect(Unit) { ControllerInputMonitor.releaseTransient() }
+
+    val input by ControllerInputMonitor.state.collectAsState()
+    val connectedPads = remember(input.deviceName) {
+        ControllerInputMonitor.connectedPadNames(context)
+    }
+    val padLabel = input.deviceName ?: connectedPads.firstOrNull()
+    var deadzone by remember {
+        mutableStateOf(ControllerMappingStore.stickDeadzone(context))
+    }
+    val mapping = remember(activeCore?.id, state.remapGeneration) {
+        activeCore?.let { ControllerMappingStore.load(context, it.id) } ?: emptyMap()
+    }
+    val consoleActions = ControllerMappingStore.actionsFor(activeCore?.id)
+    val stickDirections = input.stickDirections(deadzone)
+    val boundKeys = remember(mapping) { mapping.keys }
+    val unmappedHeld = input.heldKeys
+        .filter { it !in boundKeys }
+        .map { ControllerMappingStore.keyLabel(it) }
+        .sorted()
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SettingRow(
             title = "Focus navigation",
@@ -725,6 +763,29 @@ private fun InputTab(
 
         Spacer(Modifier.height(6.dp))
         Text(
+            text = "CONTROLLER LAB",
+            style = DeckTypography.labelSmall,
+            color = DeckColors.Accent,
+            letterSpacing = 1.6.sp,
+        )
+        Text(
+            text = "Readouts come straight from Android key and joystick events on this " +
+                "device. Nothing here is simulated or replayed.",
+            style = DeckTypography.bodySmall,
+            color = DeckColors.TextTertiary,
+        )
+
+        LiveReadoutPanel(
+            input = input,
+            padLabel = padLabel,
+            actions = consoleActions,
+            mapping = mapping,
+            stickDirections = stickDirections,
+            unmappedHeld = unmappedHeld,
+        )
+
+        Spacer(Modifier.height(4.dp))
+        Text(
             text = "EMBEDDED CONTROLLER",
             style = DeckTypography.labelSmall,
             color = DeckColors.Accent,
@@ -738,11 +799,12 @@ private fun InputTab(
                     "use RetroArch, which keeps its own controller profile.",
                 value = "Unavailable",
             )
+            SettingRow(
+                title = "Reported pad",
+                summary = "The lab still reports whatever pad Android delivers to Astra.",
+                value = padLabel ?: "No pad seen",
+            )
         } else {
-            val mapping = remember(activeCore.id, state.remapGeneration) {
-                ControllerMappingStore.load(context, activeCore.id)
-            }
-            val consoleActions = ControllerMappingStore.actionsFor(activeCore.id)
             val padDescription = when {
                 ControllerMappingStore.isPlayStation(activeCore.id) ->
                     "DualShock pad: both sticks, L2/R2 and L3/R3 report analog."
@@ -771,10 +833,27 @@ private fun InputTab(
             SettingRow(
                 title = "Reported pad",
                 summary = padDescription,
-                value = "Automatic",
+                value = padLabel ?: "No pad seen",
             )
+        }
 
-            Spacer(Modifier.height(4.dp))
+        SettingRow(
+            title = "Stick deadzone",
+            summary = "How far the left stick travels before it counts as a D-pad " +
+                "direction in Astra's embedded player. The right stick stays analog.",
+            value = "${(deadzone * 100).toInt()}%",
+            controller = controller,
+            focusId = "qa-lab-deadzone",
+            group = "qa-content",
+            onClick = {
+                val next = ControllerMappingStore.nextStickDeadzone(deadzone)
+                ControllerMappingStore.setStickDeadzone(context, next)
+                deadzone = next
+            },
+        )
+
+        if (activeCore != null) {
+            Spacer(Modifier.height(2.dp))
             consoleActions.chunked(2).forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -790,6 +869,7 @@ private fun InputTab(
                                 else -> ControllerMappingStore.keyLabel(key)
                             },
                             capturing = state.remapAction == action.id,
+                            analogActive = action.id in stickDirections,
                             controller = controller,
                             focusId = "qa-input-${action.id}",
                             modifier = Modifier.weight(1f),
@@ -819,14 +899,24 @@ private fun InputTab(
                 group = "qa-content",
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
 
-            state.remapMessage?.let { message ->
-                Text(
-                    text = message,
-                    style = DeckTypography.bodySmall,
-                    color = DeckColors.Accent,
-                )
-            }
+        DeckButton(
+            label = "Clear live readout",
+            onClick = { ControllerInputMonitor.clearReadout() },
+            controller = controller,
+            focusId = "qa-lab-clear",
+            group = "qa-content",
+            modifier = Modifier.fillMaxWidth(),
+            primary = false,
+        )
+
+        state.remapMessage?.let { message ->
+            Text(
+                text = message,
+                style = DeckTypography.bodySmall,
+                color = DeckColors.Accent,
+            )
         }
 
         SettingRow(
@@ -840,6 +930,219 @@ private fun InputTab(
                 "While a row waits for input, Back or the guide button cancels.",
             style = DeckTypography.bodySmall,
             color = DeckColors.TextTertiary,
+        )
+    }
+}
+
+/**
+ * Live controller readout for the Controller Lab. Every chip and axis bar is
+ * driven by real Android input events; idle state says so instead of inventing
+ * a connection, battery level, or FPS figure.
+ */
+@Composable
+private fun LiveReadoutPanel(
+    input: ControllerInputState,
+    padLabel: String?,
+    actions: List<ControllerMappingStore.Action>,
+    mapping: Map<Int, Int>,
+    stickDirections: Set<Int>,
+    unmappedHeld: List<String>,
+) {
+    val activeAny = input.heldKeys.isNotEmpty() ||
+        stickDirections.isNotEmpty() ||
+        (input.hasMotion && (
+            abs(input.effectiveLeftX) > 0.05f ||
+                abs(input.effectiveLeftY) > 0.05f ||
+                abs(input.rightX) > 0.05f ||
+                abs(input.rightY) > 0.05f ||
+                input.leftTrigger > 0.05f ||
+                input.rightTrigger > 0.05f
+            ))
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "LIVE INPUT",
+                        style = DeckTypography.labelSmall,
+                        color = DeckColors.Accent,
+                        letterSpacing = 1.4.sp,
+                    )
+                    Text(
+                        text = padLabel?.let { "Listening to $it" }
+                            ?: "Listening for a pad or keyboard",
+                        style = DeckTypography.bodySmall,
+                        color = DeckColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                val pillColor = if (activeAny) DeckColors.Accent else DeckColors.TextTertiary
+                Text(
+                    text = if (activeAny) "ACTIVE" else "WAITING",
+                    style = DeckTypography.labelSmall,
+                    color = pillColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pillColor.copy(alpha = 0.12f))
+                        .border(1.dp, pillColor.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            actions.chunked(3).forEach { trio ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    trio.forEach { action ->
+                        val key = ControllerMappingStore.boundKey(mapping, action.id)
+                        val keyActive = key != null && key in input.heldKeys
+                        val active = keyActive || action.id in stickDirections
+                        LiveActionChip(
+                            label = action.label,
+                            keyLabel = key?.let { ControllerMappingStore.keyLabel(it) }
+                                ?: "Unbound",
+                            active = active,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (trio.size < 3) {
+                        repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            if (unmappedHeld.isNotEmpty()) {
+                Text(
+                    text = "Held but not mapped: ${unmappedHeld.joinToString(", ")}",
+                    style = DeckTypography.labelSmall,
+                    color = DeckColors.Warning,
+                )
+            }
+
+            if (input.hasMotion) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LiveAxisBar("L stick X", input.effectiveLeftX)
+                    LiveAxisBar("L stick Y", input.effectiveLeftY)
+                    LiveAxisBar("R stick X", input.rightX)
+                    LiveAxisBar("R stick Y", input.rightY)
+                    if (input.hasAnalogTriggers) {
+                        LiveAxisBar("L2 trigger", input.leftTrigger)
+                        LiveAxisBar("R2 trigger", input.rightTrigger)
+                    }
+                }
+            }
+
+            Text(
+                text = when {
+                    input.heldKeys.isNotEmpty() ->
+                        "Held: " + input.heldKeys.sorted()
+                            .joinToString(", ") { ControllerMappingStore.keyLabel(it) }
+                    input.lastKeyCode != null ->
+                        "Last key event: ${ControllerMappingStore.keyLabel(input.lastKeyCode)}"
+                    input.hasMotion -> "Sticks and triggers follow the last joystick event."
+                    else -> "Press any button, move a stick, or pull a trigger to see it here."
+                },
+                style = DeckTypography.labelSmall,
+                color = DeckColors.TextTertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveActionChip(
+    label: String,
+    keyLabel: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val borderColor = if (active) DeckColors.Accent else DeckColors.StrokeSubtle
+    Column(
+        modifier = modifier
+            .height(42.dp)
+            .clip(shape)
+            .background(
+                if (active) {
+                    DeckColors.Accent.copy(alpha = 0.20f)
+                } else {
+                    DeckColors.Surface2.copy(alpha = 0.55f)
+                },
+            )
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = label,
+            style = DeckTypography.labelMedium,
+            color = if (active) DeckColors.Accent else DeckColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = keyLabel,
+            style = DeckTypography.labelSmall,
+            color = if (active) DeckColors.Accent else DeckColors.TextTertiary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun LiveAxisBar(label: String, value: Float) {
+    val clamped = value.coerceIn(-1f, 1f)
+    val engaged = abs(clamped) > 0.05f
+    val trackColor = DeckColors.Surface2
+    val tickColor = DeckColors.StrokeMedium
+    val barColor = if (engaged) DeckColors.Accent else DeckColors.TextTertiary
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            style = DeckTypography.labelSmall,
+            color = DeckColors.TextTertiary,
+            maxLines = 1,
+            modifier = Modifier.width(64.dp),
+        )
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(10.dp),
+        ) {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            drawRoundRect(color = trackColor, cornerRadius = radius)
+            drawLine(
+                color = tickColor,
+                start = Offset(size.width / 2f, 0f),
+                end = Offset(size.width / 2f, size.height),
+                strokeWidth = 1f,
+            )
+            val extent = abs(clamped) * size.width / 2f
+            if (extent > 0.5f) {
+                val left = if (clamped >= 0f) size.width / 2f else size.width / 2f - extent
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(left, 0f),
+                    size = Size(extent, size.height),
+                    cornerRadius = radius,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = String.format(Locale.US, "%+.2f", clamped),
+            style = DeckTypography.labelSmall,
+            color = if (engaged) DeckColors.Accent else DeckColors.TextTertiary,
+            maxLines = 1,
+            modifier = Modifier.width(36.dp),
         )
     }
 }
@@ -897,21 +1200,26 @@ private fun RemapRow(
     controller: SpatialFocusController,
     focusId: String,
     modifier: Modifier = Modifier,
+    analogActive: Boolean = false,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val background = when {
+        capturing -> DeckColors.Accent.copy(alpha = 0.12f)
+        analogActive -> DeckColors.Accent.copy(alpha = 0.07f)
+        else -> DeckColors.Surface1
+    }
+    val border = when {
+        capturing -> DeckColors.Accent
+        analogActive -> DeckColors.Accent.copy(alpha = 0.55f)
+        else -> DeckColors.StrokeSubtle
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                if (capturing) DeckColors.Accent.copy(alpha = 0.12f) else DeckColors.Surface1,
-            )
-            .border(
-                1.dp,
-                if (capturing) DeckColors.Accent else DeckColors.StrokeSubtle,
-                shape,
-            )
+            .background(background)
+            .border(1.dp, border, shape)
             .deckFocusable(
                 controller = controller,
                 id = focusId,
@@ -934,7 +1242,7 @@ private fun RemapRow(
         Text(
             text = value,
             style = DeckTypography.labelMedium,
-            color = if (capturing) DeckColors.Accent else DeckColors.TextPrimary,
+            color = if (capturing || analogActive) DeckColors.Accent else DeckColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

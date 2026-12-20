@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.astradeck.emulation.SaveStateStore
 import com.astradeck.model.Game
 import com.astradeck.model.AchievementProgress
 import com.astradeck.ui.focus.FocusLayers
@@ -58,6 +59,7 @@ fun GameCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     layer: String = FocusLayers.MAIN,
+    resumeSavedAtMs: Long? = null,
 ) {
     val style = LocalDeckStyle.current
     val artShape = RoundedCornerShape(style.cardCorner)
@@ -86,6 +88,7 @@ fun GameCard(
                     game = game,
                     modifier = Modifier.fillMaxSize(),
                     statusBadge = true,
+                    resumeSavedAtMs = resumeSavedAtMs,
                 )
                 if (game.resumePercent != null) {
                     Box(
@@ -154,6 +157,9 @@ fun GameCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SourceBadge(game.source, compact = true)
+                if (resumeSavedAtMs != null) {
+                    ResumeBadge(savedAtMs = resumeSavedAtMs, compact = true)
+                }
                 if (game.resumePercent != null) {
                     Box(
                         Modifier
@@ -373,6 +379,7 @@ fun DeckShelf(
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
     variant: GameCardVariant = GameCardVariant.Landscape,
+    resumeStates: Map<String, SaveStateStore.Info> = emptyMap(),
 ) {
     if (games.isEmpty()) return
 
@@ -402,6 +409,7 @@ fun DeckShelf(
                     group = group,
                     variant = variant,
                     onClick = { onOpenGame(game) },
+                    resumeSavedAtMs = resumeStates[game.id]?.savedAtMs,
                 )
             }
         }

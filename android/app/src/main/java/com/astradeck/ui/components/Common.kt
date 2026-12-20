@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.astradeck.model.Compatibility
 import com.astradeck.model.GameSource
+import com.astradeck.ui.focus.DeckDirection
 import com.astradeck.ui.focus.LocalFocusLayer
 import com.astradeck.ui.focus.SpatialFocusController
 import com.astradeck.ui.focus.deckFocusable
@@ -130,6 +131,7 @@ fun DeckChip(
     modifier: Modifier = Modifier,
     icon: DeckIcon? = null,
     consoleKey: String? = null,
+    onMoveDirection: ((DeckDirection) -> Boolean)? = null,
 ) {
     val shape = RoundedCornerShape(50)
     val background = if (selected) DeckColors.Accent else DeckColors.Surface1
@@ -145,6 +147,7 @@ fun DeckChip(
                 group = group,
                 layer = LocalFocusLayer.current,
                 cornerRadius = 19.dp,
+                onMoveDirection = onMoveDirection,
                 onClick = onClick,
             )
             .clip(shape)
@@ -243,6 +246,7 @@ fun DeckButton(
     danger: Boolean = false,
     icon: DeckIcon? = null,
     enabled: Boolean = true,
+    onMoveDirection: ((DeckDirection) -> Boolean)? = null,
 ) {
     val buttonCorner = LocalDeckStyle.current.buttonCorner
     val shape = RoundedCornerShape(buttonCorner)
@@ -278,6 +282,7 @@ fun DeckButton(
                 layer = LocalFocusLayer.current,
                 cornerRadius = buttonCorner,
                 enabled = enabled,
+                onMoveDirection = onMoveDirection,
                 onClick = onClick,
             )
             .clip(shape)

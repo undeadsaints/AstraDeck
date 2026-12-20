@@ -59,6 +59,7 @@ import com.astradeck.ui.focus.FocusLayers
 import com.astradeck.ui.focus.InitialFocus
 import com.astradeck.ui.focus.SpatialFocusController
 import com.astradeck.ui.focus.deckFocusable
+import com.astradeck.ui.theme.AmbientArtworkLevel
 import com.astradeck.ui.theme.DeckArtwork
 import com.astradeck.ui.theme.DeckBackdropStyle
 import com.astradeck.ui.theme.DeckBrand
@@ -126,6 +127,8 @@ fun AppearanceSettings(
     onUiScaleChange: (Float) -> Unit = {},
     displayFilter: DeckDisplayFilter = DeckDisplayFilter.NONE,
     onDisplayFilterChange: (DeckDisplayFilter) -> Unit = {},
+    ambientLevel: AmbientArtworkLevel = AmbientArtworkLevel.SUBTLE,
+    onAmbientLevelChange: (AmbientArtworkLevel) -> Unit = {},
     customThemes: List<ThemePack>,
     activeCustomId: String?,
     onApplyCustomTheme: (ThemePack) -> Unit,
@@ -246,6 +249,35 @@ fun AppearanceSettings(
         artworkPath = currentArtworkPath,
         brand = activeCustom?.brand ?: DeckBrand.NONE,
         custom = activeCustom != null,
+    )
+
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "AMBIENT ARTWORK",
+        style = DeckTypography.labelSmall,
+        color = DeckColors.TextTertiary,
+    )
+    Text(
+        text = "The selected game's cached cover glows behind the shell on Home, Library, and game details, blurred and dimmed so text and glass panels stay readable. It only reuses covers already in Astra's box-art cache; nothing extra downloads. Off keeps the pure theme backdrop.",
+        style = DeckTypography.bodySmall,
+        color = DeckColors.TextTertiary,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AmbientArtworkLevel.entries.forEach { entry ->
+            DeckChip(
+                label = entry.label,
+                selected = ambientLevel == entry,
+                onClick = { onAmbientLevelChange(entry) },
+                controller = controller,
+                focusId = "theme-ambient-${entry.key}",
+                group = "theme-ambient",
+            )
+        }
+    }
+    Text(
+        text = ambientLevel.summary,
+        style = DeckTypography.labelSmall,
+        color = DeckColors.TextTertiary,
     )
 
     Spacer(Modifier.height(4.dp))
